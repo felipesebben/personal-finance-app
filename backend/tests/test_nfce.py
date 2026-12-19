@@ -1,5 +1,7 @@
 from decimal import Decimal
 from pathlib import Path
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -63,4 +65,22 @@ def test_parse_nfce_without_discount():
 def test_parse_nfce_rejects_totals_that_dont_add_up():
     html = read_fixture(CHAVE).replace("375,43", "375,44")
     with pytest.raises(ValueError):
+        parse_nfce(html)
+
+def test_parse_nfce_reads_header():
+    nfce = parse_nfce(read_fixture(CHAVE))
+    assert nfce["chave"] == CHAVE.replace(" ", "")
+    assert nfce["store_name"] == "COMPANHIA ZAFFARI COMERCIO E INDUSTRIA"
+    assert nfce["cnpj"] == "93015006000890"
+    assert nfce["address"] == "RUA PARAGUAI, 100, RIO BRANCO, PORTO ALEGRE, RS"
+    assert nfce["city"] == "PORTO ALEGRE" 
+    assert nfce["state"] == "RS"
+    assert nfce["number"]  == "907271"
+    assert nfce["series"] == "103"
+    assert nfce["issued_at"] == datetime(2026, 11, 20 , 12, 6, 52, tzinfo=ZoneInfo("America/Sao_Paulo"))
+
+def test_parse_nfce_rejects_header_that_doesnt_match_chave():
+    # Another Zaffari branch's CNPJ on this page: the chave says /0008-90
+    html = read_fixture(CHAVE).replace("93.015.006/0008-90", "93.015.006/0009-70")
+    with pytest.raises(ValueError, match="CNPJ"):
         parse_nfce(html)

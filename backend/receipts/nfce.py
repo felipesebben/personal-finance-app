@@ -1,6 +1,14 @@
+import re
+from datetime import datetime
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 from bs4 import BeautifulSoup
+
+SAO_PAULO = ZoneInfo("America/Sao_Paulo")
+INFO_LINE = re.compile(
+    r"Número:\s*(\d+)\s*Série:\s*(\d+)\s*Emissão:\s*(\d{2}/\d{2}/\d{4} \d{2}:\d{2}:\d{2})"
+    )
 
 def parse_chave(chave: str) -> dict:
     digits = chave.replace(" ", "")
@@ -48,8 +56,61 @@ def required_total(soup, label_start):
         raise ValueError(f"No '{label_start}' on this page: has the layout changed?")
     return value
 
+def only_digits(text: str) -> str:
+    return re.sub(r"\D", "", text)
+
+def required(soup, selector):
+    element = soup.select_one(selector)
+    if element is None:
+        raise ValueError(f"No '{selector}' on this page: has the layout changed?")
+    return element
+
+def parse_header(soup):
+    store_name = required(soup, "div.txtTopo").get_text(strip=True)
+
+    cnpj_div = next(
+        (div for div in soup.select("div.txtCenter div.text") if "CNPJ" in div.get_text()),
+        None,
+    )
+    if cnpj_div is None:
+        raise ValueError("No CNPJ in this page: has the layout changed?")
+    address_div = cnpj_div.find_next_sibling("div", class_="text")
+    parts = [part.strip() for part in address_div.get_text().split(",")]
+    parts = [part for part in parts if part]
+
+    info = INFO_LINE.search(required(soup, "#infos").get_text(" ", strip=True))
+    if info is None:
+        raise ValueError("No 'Número / Série / Emissão' line: has the layout changed?")
+    number, series, issued = info.groups()
+
+    return {
+        "chave": only_digits(required(soup, "span.chave").get_text()),
+        "store_name": store_name,
+        "cnpj": only_digits(cnpj_div.get_text()),
+        "address": ", ".join(parts),
+        "city": parts[-2],
+        "state": parts[-1],
+        "number": number,
+        "series": series,
+        "issued_at": datetime.strptime(issued, "%d/%m/%Y %H:%M:%S").replace(tzinfo=SAO_PAULO),
+    }
+
+def check_against_chave(header: dict) -> None:
+    chave = parse_chave(header["chave"])
+    if chave["cnpj"] != header["cnpj"]:
+        raise ValueError(f"CNPJ {header['cnpj']}' doesn't match the chave's {chave['cnpj']}")
+    if int(chave["number"]) != int(header["number"]):
+        raise ValueError(f"Number {header['number']} doesn't match the chave's {chave['number']}")
+    if int(chave["series"]) != int(header["series"]):
+        raise ValueError(f"Series {header['series']} doesn't match the chave's {chave['series']}")
+    issued = header["issued_at"]
+    if (chave["year"], chave["month"]) != (issued.year, issued.month):
+        raise ValueError(f"Issued {issued:%m%Y}, but the chave says {chave['month']:02}/{chave['year']}")
+
 def parse_nfce(html: str) -> dict:
     soup = BeautifulSoup(html, "html.parser")
+    header = parse_header(soup)
+    check_against_chave(header)
     amount_paid = total_by_label(soup, "Valor a pagar")
     item_count = int(required_total(soup, "Qtd. total de itens"))
 
@@ -70,6 +131,7 @@ def parse_nfce(html: str) -> dict:
         )
 
     return {
+        **header,
         "item_count": item_count,
         "gross_total": gross_total,
         "discount": discount,
