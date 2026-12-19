@@ -23,6 +23,7 @@ python-multipart = "^0.0.22"
 bcrypt = "^5.0.0"
 alembic = "^1.19.1"
 pydantic-settings = "^2"
+beautifulsoup4 = "^4.15.0"
 
 [build-system]
 requires = ["poetry-core"]

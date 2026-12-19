@@ -1,3 +1,7 @@
+from decimal import Decimal
+
+from bs4 import BeautifulSoup
+
 def parse_chave(chave: str) -> dict:
     digits = chave.replace(" ", "")
     if len(digits) != 44:
@@ -26,3 +30,21 @@ def parse_chave(chave: str) -> dict:
         "code":         digits[35:43],
         "check_digit":  digits[43],
     }
+
+def parse_brl(text: str) -> Decimal:
+    """'1.234,56' -> Decimal('1234.56')"""
+    return Decimal(text.strip().replace(".", "").replace(",", "."))
+
+def total_by_label(soup, label_start):
+    for row in soup.select('div#totalNota div[id="linhaTotal"]'):
+        label = row.find("label")
+        if label and label.get_text(strip=True).startswith(label_start):
+            return parse_brl(row.find("span", class_="totalNumb").get_text())
+    return None
+
+def parse_nfce(html: str) -> dict:
+    soup = BeautifulSoup(html, "html.parser")
+    amount_paid = total_by_label(soup, "Valor a pagar")
+    if amount_paid is None:
+        raise ValueError("No 'Valor a pagar' on this page: has the layout changed?")
+    return {"amount_paid": amount_paid}
