@@ -42,9 +42,37 @@ def total_by_label(soup, label_start):
             return parse_brl(row.find("span", class_="totalNumb").get_text())
     return None
 
+def required_total(soup, label_start):
+    value = total_by_label(soup, label_start)
+    if value is None:
+        raise ValueError(f"No '{label_start}' on this page: has the layout changed?")
+    return value
+
 def parse_nfce(html: str) -> dict:
     soup = BeautifulSoup(html, "html.parser")
     amount_paid = total_by_label(soup, "Valor a pagar")
-    if amount_paid is None:
-        raise ValueError("No 'Valor a pagar' on this page: has the layout changed?")
-    return {"amount_paid": amount_paid}
+    item_count = int(required_total(soup, "Qtd. total de itens"))
+
+    # Optional rows: absent when there is no discount or delivery.
+    gross_total = total_by_label(soup, "Valor total")
+    if gross_total is None:
+        gross_total = amount_paid
+    discount = total_by_label(soup, "Descontos")
+    if discount is None:
+        discount = Decimal("0")
+    freight = total_by_label(soup, "Frete")
+    if freight is None:
+        freight = Decimal("0")
+
+    if gross_total - discount + freight != amount_paid:
+        raise ValueError(
+            f"Totals don't add up: {gross_total} - {discount} + {freight} != {amount_paid}"
+        )
+
+    return {
+        "item_count": item_count,
+        "gross_total": gross_total,
+        "discount": discount,
+        "freight": freight,
+        "amount_paid": amount_paid,
+    }
