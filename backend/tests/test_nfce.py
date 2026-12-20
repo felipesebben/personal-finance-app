@@ -1,3 +1,4 @@
+import re
 from decimal import Decimal
 from pathlib import Path
 from datetime import datetime
@@ -83,4 +84,37 @@ def test_parse_nfce_rejects_header_that_doesnt_match_chave():
     # Another Zaffari branch's CNPJ on this page: the chave says /0008-90
     html = read_fixture(CHAVE).replace("93.015.006/0008-90", "93.015.006/0009-70")
     with pytest.raises(ValueError, match="CNPJ"):
+        parse_nfce(html)
+
+def test_parse_nfce_reads_items():
+    items = parse_nfce(read_fixture(CHAVE))["items"]
+    assert len(items) == 22
+    assert items[0] == {
+        "line_no": 1,
+        "description": "ESP GARIBALDI P.NOIR B.RSE 750ML",
+        "code": "000000000001043929",
+        "quantity": Decimal("2"),
+        "unit": "UN",
+        "unit_price": Decimal("47.5"),
+        "line_total": Decimal("95.00"),        
+    }
+
+def test_parse_nfce_reads_weighed_item():
+    # 0.568 x 96.80 = 54.9824, which the page rounds to 54.98
+    beef = parse_nfce(read_fixture(CHAVE))["items"][8]
+    assert beef["description"] == "BIFE COXAO MOLE ZAFFARI NOV ATM"
+    assert beef["quantity"] == Decimal("0.568")
+    assert beef["unit"] == "KG"
+    assert beef["line_total"] == Decimal("54.98")
+
+def test_parse_nfce_rejects_line_that_doesnt_add_up():
+    # Line 1 is 2 x 47.5 = 95.00; make the page say 96.00
+    html = read_fixture(CHAVE).replace('<span class="valor">95,00', '<span class="valor">96,00', 1)
+    with pytest.raises(ValueError, match="Line 1"):
+        parse_nfce(html)
+
+def test_parse_nfce_rejects_missing_item():
+    # Drop the first item: the rest no longer add up to the receipt's total.
+    html = re.sub(r'<tr id="Item \+ 1">.*?</tr>', "", read_fixture(CHAVE), count=1, flags=re.S)
+    with pytest.raises(ValueError, match="items add up"):
         parse_nfce(html)

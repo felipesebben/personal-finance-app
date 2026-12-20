@@ -1,10 +1,11 @@
 import re
 from datetime import datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from zoneinfo import ZoneInfo
 
 from bs4 import BeautifulSoup
 
+CENT = Decimal("0.01")
 SAO_PAULO = ZoneInfo("America/Sao_Paulo")
 INFO_LINE = re.compile(
     r"Número:\s*(\d+)\s*Série:\s*(\d+)\s*Emissão:\s*(\d{2}/\d{2}/\d{4} \d{2}:\d{2}:\d{2})"
@@ -111,7 +112,7 @@ def parse_nfce(html: str) -> dict:
     soup = BeautifulSoup(html, "html.parser")
     header = parse_header(soup)
     check_against_chave(header)
-    amount_paid = total_by_label(soup, "Valor a pagar")
+    amount_paid = required_total(soup, "Valor a pagar")
     item_count = int(required_total(soup, "Qtd. total de itens"))
 
     # Optional rows: absent when there is no discount or delivery.
@@ -129,7 +130,13 @@ def parse_nfce(html: str) -> dict:
         raise ValueError(
             f"Totals don't add up: {gross_total} - {discount} + {freight} != {amount_paid}"
         )
-
+    items = parse_items(soup)
+    items_total = sum(item["line_total"] for item in items)
+    if items_total != gross_total:
+        raise ValueError(f"The items add up to {items_total}, but the page's total is {gross_total}")
+    if len(items) != item_count:
+        raise ValueError(f"Found {len(items)} items, but the page says {item_count}")
+    
     return {
         **header,
         "item_count": item_count,
@@ -137,4 +144,32 @@ def parse_nfce(html: str) -> dict:
         "discount": discount,
         "freight": freight,
         "amount_paid": amount_paid,
+        "items": items,
     }
+
+def text_after_label(span) -> str:
+    """'<strong>Qtde.:</strong>2' -> '2': the text that isn't inside the label."""
+    return "".join(span.find_all(string=True, recursive=False)).strip()
+
+def parse_items(soup) -> list[dict]:
+    items = []
+    for line_no, row in enumerate(soup.select('table#tabResult tr[id^="Item"]'), start=1):
+        item = {
+            "line_no": line_no,
+            "description": required(row, "span.txtTit").get_text(" ", strip=True),
+            "code": only_digits(required(row, "span.RCod").get_text()),
+            "quantity": parse_brl(text_after_label(required(row, "span.Rqtd"))),
+            "unit": text_after_label(required(row, "span.RUN")),
+            "unit_price": parse_brl(text_after_label(required(row, "span.RvlUnit"))),
+            "line_total": parse_brl(required(row, "span.valor").get_text()),
+        }
+        expected = (item["quantity"] * item["unit_price"]).quantize(CENT, rounding=ROUND_HALF_UP)
+        if abs(expected - item["line_total"]) > CENT:
+            raise ValueError(
+                f"Line {line_no} ({item['description']}): {item['quantity']} x "
+                f"{item['unit_price']} = {expected}, but the page says {item['line_total']}"
+            )
+        items.append(item)
+    if not items:
+        raise ValueError("No items on this page: has the layout changed?")
+    return items
