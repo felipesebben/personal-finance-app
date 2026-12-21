@@ -7,7 +7,7 @@ from bs4 import BeautifulSoup
 
 CENT = Decimal("0.01")
 KNOWN_LAYOUTS = {"2.07"}
-LAYOUT_LINE = re.compile(r"Versão XSLT: \s*([\d.]+)")
+LAYOUT_LINE = re.compile(r"Versão XSLT:\s*([\d.]+)")
 SAO_PAULO = ZoneInfo("America/Sao_Paulo")
 INFO_LINE = re.compile(
     r"Número:\s*(\d+)\s*Série:\s*(\d+)\s*Emissão:\s*(\d{2}/\d{2}/\d{4} \d{2}:\d{2}:\d{2})"
@@ -108,7 +108,7 @@ def check_against_chave(header: dict) -> None:
         raise ValueError(f"Series {header['series']} doesn't match the chave's {chave['series']}")
     issued = header["issued_at"]
     if (chave["year"], chave["month"]) != (issued.year, issued.month):
-        raise ValueError(f"Issued {issued:%m%Y}, but the chave says {chave['month']:02}/{chave['year']}")
+        raise ValueError(f"Issued {issued:%m/%Y}, but the chave says {chave['month']:02}/{chave['year']}")
 
 def check_layout(soup) -> str:
     found = LAYOUT_LINE.search(soup.get_text(" "))
