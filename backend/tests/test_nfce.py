@@ -118,3 +118,22 @@ def test_parse_nfce_rejects_missing_item():
     html = re.sub(r'<tr id="Item \+ 1">.*?</tr>', "", read_fixture(CHAVE), count=1, flags=re.S)
     with pytest.raises(ValueError, match="items add up"):
         parse_nfce(html)
+
+def test_parse_nfce_reads_layout_version():
+    assert parse_nfce(read_fixture(CHAVE))["layout_version"] == "2.07"
+
+def test_parse_nfce_rejects_unknown_layout():
+    html = read_fixture(CHAVE).replace("Versão XSLT: 2.07", "Versão XSLT: 2.08")
+    with pytest.raises(ValueError, match="2.08"):
+        parse_nfce(html)
+
+def test_parse_nfce_reads_payments():
+    nfce = parse_nfce(read_fixture(CHAVE))
+    assert nfce["payments"] == [{"method": "Cartão de Débito", "amount": Decimal("375.43")}]
+    assert nfce["change"] == Decimal("0")
+
+def test_parse_nfce_rejects_payments_that_dont_add_up():
+    # Only the payment line's span has the plain "totalNumb" class with this amount.
+    html = read_fixture(CHAVE).replace('<span class="totalNumb">375,43', '<span class="totalNumb">375,00', 1)
+    with pytest.raises(ValueError, match="payments"):
+        parse_nfce(html)

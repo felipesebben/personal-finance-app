@@ -6,6 +6,8 @@ from zoneinfo import ZoneInfo
 from bs4 import BeautifulSoup
 
 CENT = Decimal("0.01")
+KNOWN_LAYOUTS = {"2.07"}
+LAYOUT_LINE = re.compile(r"Versão XSLT: \s*([\d.]+)")
 SAO_PAULO = ZoneInfo("America/Sao_Paulo")
 INFO_LINE = re.compile(
     r"Número:\s*(\d+)\s*Série:\s*(\d+)\s*Emissão:\s*(\d{2}/\d{2}/\d{4} \d{2}:\d{2}:\d{2})"
@@ -108,8 +110,35 @@ def check_against_chave(header: dict) -> None:
     if (chave["year"], chave["month"]) != (issued.year, issued.month):
         raise ValueError(f"Issued {issued:%m%Y}, but the chave says {chave['month']:02}/{chave['year']}")
 
+def check_layout(soup) -> str:
+    found = LAYOUT_LINE.search(soup.get_text(" "))
+    if found is None:
+        raise ValueError("No 'Versão XSLT' on this page: has the layout changed?")
+    version = found.group(1)
+    if version not in KNOWN_LAYOUTS:
+        raise ValueError(f"Layout version {version} is new: check the parser against this page first")
+    return version
+
+def parse_payments(soup) -> tuple[list[dict], Decimal]:
+    payments = []
+    change = Decimal("0")
+    for row in soup.select('div#totalNota div[id="linhaTotal"]'):
+        label = row.find("label", class_="tx")
+        if label is None:
+            continue
+        method = label.get_text(" ", strip=True)
+        amount = parse_brl(required(row, "span.totalNumb").get_text())
+        if method == "Troco":
+            change = amount
+        else:
+            payments.append({"method": method, "amount": amount})
+    if not payments:
+        raise ValueError("No payment on this page: has the layout changed?")
+    return payments, change
+
 def parse_nfce(html: str) -> dict:
     soup = BeautifulSoup(html, "html.parser")
+    layout_version = check_layout(soup)
     header = parse_header(soup)
     check_against_chave(header)
     amount_paid = required_total(soup, "Valor a pagar")
@@ -137,13 +166,21 @@ def parse_nfce(html: str) -> dict:
     if len(items) != item_count:
         raise ValueError(f"Found {len(items)} items, but the page says {item_count}")
     
+    payments, change = parse_payments(soup)
+    paid = sum(payment["amount"] for payment in payments) - change
+    if paid != amount_paid:
+        raise ValueError(f"The payments come to {paid}, but the amount paid is {amount_paid}")
+
     return {
+        "layout_version": layout_version,
         **header,
         "item_count": item_count,
         "gross_total": gross_total,
         "discount": discount,
         "freight": freight,
         "amount_paid": amount_paid,
+        "payments": payments,
+        "change": change,
         "items": items,
     }
 
