@@ -27,14 +27,14 @@ docker compose up --build          # full stack: API :8000, UI :8501, pgAdmin :5
 docker compose up -d db            # database only (e.g. to run backend locally)
 docker compose logs -f backend     # tail one service
 docker compose down -v             # DESTROY the postgres_data volume (Alembic rebuilds it on next start)
-docker compose build --no-cache backend   # needed after editing pyproject.toml/poetry.lock
+docker compose build --no-cache backend   # needed after editing pyproject.toml/uv.lock
 ```
 
-Running a service outside Docker (the backend from `backend/` with its Poetry project and `.venv`; the web app from `web/` with npm):
+Running a service outside Docker (the backend from `backend/` with its uv project and `.venv`; the web app from `web/` with npm):
 
 ```powershell
-poetry install
-poetry run uvicorn main:app --reload      # backend/ — imports are flat ("import models"), so cwd MUST be backend/
+uv sync
+uv run uvicorn main:app --reload          # backend/ — imports are flat ("import models"), so cwd MUST be backend/
 npm install && npm run dev               # web/ — http://localhost:5173, /api forwarded to localhost:8000 (API_PROXY_TARGET overrides)
 ```
 
@@ -53,9 +53,9 @@ To check a dump without touching the live data, restore it into a scratch databa
 Utility scripts:
 
 ```powershell
-poetry run python init_db.py              # backend/ — CREATE DATABASE if absent; tables come from Alembic
-poetry run python -m etl.main             # backend/ — run the Tableau ETL directly (same code path as POST /refresh)
-poetry run python seed.py                 # backend/ — seed months of demo history (--months, --random-seed, --append)
+uv run python init_db.py                  # backend/ — CREATE DATABASE if absent; tables come from Alembic
+uv run python -m etl.main                 # backend/ — run the Tableau ETL directly (same code path as POST /refresh)
+uv run python seed.py                     # backend/ — seed months of demo history (--months, --random-seed, --append)
 docker compose exec backend python reset_password.py someone@example.com   # set a password by hand (prompts twice)
 ```
 

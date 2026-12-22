@@ -1,39 +1,42 @@
-[tool.poetry]
+[project]
 name = "backend"
 version = "0.1.0"
 description = ""
-authors = ["Felipe Sebben <felipesebben@yahoo.com.br>"]
-readme = "README.md"
-
-[tool.poetry.dependencies]
-python = "^3.12"
-fastapi = "^0.116.2"
-uvicorn = {extras = ["standard"], version = "^0.36.0"}
-sqlalchemy = "^2.0.43"
-psycopg2-binary = "^2.9.10"
-pydantic = {extras = ["email"], version = "^2.12.5"}
-python-dotenv = "^1.1.1"
-
-pandas = "^2.2.0"
-pantab = "^5.2.2"
-tableauhyperapi = ">=0.0.24081"
-tableauserverclient = "^0.30"
-python-jose = {extras = ["cryptography"], version = "^3.5.0"}
-python-multipart = "^0.0.22"
-bcrypt = "^5.0.0"
-alembic = "^1.19.1"
-pydantic-settings = "^2"
-beautifulsoup4 = "^4.15.0"
-
-[build-system]
-requires = ["poetry-core"]
-build-backend = "poetry.core.masonry.api"
+authors = [{ name = "Felipe Sebben", email = "felipesebben@yahoo.com.br" }]
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.116.2,<0.117.0",
+    "uvicorn[standard]>=0.36.0,<0.37.0",
+    "sqlalchemy>=2.0.43,<3.0.0",
+    "psycopg2-binary>=2.9.10,<3.0.0",
+    "pydantic[email]>=2.12.5,<3.0.0",
+    "python-dotenv>=1.1.1,<2.0.0",
+    "pandas>=2.2.0,<3.0.0",
+    "pantab>=5.2.2,<6.0.0",
+    "tableauhyperapi>=0.0.24081",
+    "tableauserverclient>=0.30,<0.31",
+    "python-jose[cryptography]>=3.5.0,<4.0.0",
+    "python-multipart>=0.0.22,<0.0.23",
+    "bcrypt>=5.0.0,<6.0.0",
+    "alembic>=1.19.1,<2.0.0",
+    "pydantic-settings>=2,<3",
+    "beautifulsoup4>=4.15.0,<5.0.0",
+]
 
 [dependency-groups]
 dev = [
     "pytest (>=9.1.1,<10.0.0)",
     "httpx (>=0.28.1,<0.29.0)"
 ]
+
+[tool.uv]
+# The backend is an application run from its folder, not an installable
+# package: uv only installs its dependencies.
+package = false
+# Lock only for the Pythons we run (3.12 in Docker, CI and on the host).
+# The versions are pinned to what Poetry had locked, and some of them
+# (cffi 1.17.1 under cryptography 46.0.0) have no solution on 3.14+.
+environments = ["python_version < '3.14'"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
