@@ -1,12 +1,18 @@
 import re
 from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
+from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
+import httpx
 from bs4 import BeautifulSoup
 
 CENT = Decimal("0.01")
 KNOWN_LAYOUTS = {"2.07"}
+# Where RS receipt links point: QR codes use the SVRS portal, older links sefaz.rs.gov.br.
+SEFAZ_HOSTS = {"dfe-portal.svrs.rs.gov.br", "www.sefaz.rs.gov.br"}
+USER_AGENT = "HomeFinances/0.1 (personal receipt import, one request per receipt)"
+TIMEOUT_SECONDS = 15
 LAYOUT_LINE = re.compile(r"Versão XSLT:\s*([\d.]+)")
 SAO_PAULO = ZoneInfo("America/Sao_Paulo")
 INFO_LINE = re.compile(
@@ -41,6 +47,22 @@ def parse_chave(chave: str) -> dict:
         "code":         digits[35:43],
         "check_digit":  digits[43],
     }
+
+def fetch_nfce(url: str, transport: httpx.BaseTransport | None = None) -> str:
+    """Download one NFC-e page from SEFAZ-RS and return its HTML."""
+    url = url.strip()
+    parts = urlparse(url)
+    if parts.scheme not in {"http", "https"} or parts.hostname not in SEFAZ_HOSTS:
+        raise ValueError(f"Not a SEFAZ-RS receipt link: {url}")
+    with httpx.Client(
+        transport=transport,
+        timeout=TIMEOUT_SECONDS,
+        headers={"User-Agent": USER_AGENT},
+        follow_redirects=True,
+    ) as client:
+        response = client.get(url)
+    response.raise_for_status()
+    return response.content.decode("utf-8")
 
 def parse_brl(text: str) -> Decimal:
     """'1.234,56' -> Decimal('1234.56')"""

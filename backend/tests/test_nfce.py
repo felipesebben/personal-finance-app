@@ -5,8 +5,9 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import pytest
+import httpx
 
-from receipts.nfce import parse_chave, parse_nfce
+from receipts.nfce import fetch_nfce, parse_chave, parse_nfce
 
 # First Zaffari Receipt, as the page shows it (11 groups of 4).
 CHAVE = "4326 1193 0150 0600 0890 6510 3000 9072 7119 7905 3620"
@@ -15,6 +16,33 @@ FIXTURES = Path(__file__).parent / "fixtures" / "nfce"
 
 def read_fixture(chave):
     return (FIXTURES / f"{chave.replace(' ', '')}.html").read_text(encoding="utf-8")
+
+URL = f"https://dfe-portal.svrs.rs.gov.br/Dfe/QrCodeNFce?p={CHAVE.replace(' ', '')}|2|1|1|ABCDEF"
+
+def fake_sefaz(status=200, body=b"", seen=None):
+    """A stand-in for the SEFAZ server: answers every request, remembers them in `seen`."""
+    def handler(request):
+        if seen is not None:
+            seen.append(request)
+        return httpx.Response(status, content=body)
+    return httpx.MockTransport(handler)
+
+def test_fetch_nfce_returns_the_page():
+    seen = []
+    body = read_fixture(CHAVE).encode("utf-8")
+    html = fetch_nfce(URL, transport=fake_sefaz(body=body, seen=seen))
+    assert parse_nfce(html)["chave"] == CHAVE.replace(" ", "")
+    assert "HomeFinances" in seen[0].headers["User-Agent"]
+
+def test_fetch_nfce_refuses_other_sites():
+    seen = []
+    with pytest.raises(ValueError, match="SEFAZ-RS"):
+        fetch_nfce("https://example.com/nfce?p=123", transport=fake_sefaz(seen=seen))
+    assert seen == []
+
+def test_fetch_nfce_raises_on_server_error():
+    with pytest.raises(httpx.HTTPStatusError):
+        fetch_nfce(URL, transport=fake_sefaz(status=503))
 
 def test_parse_chave_splits_fields():
     assert parse_chave(CHAVE) == {
