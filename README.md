@@ -15,7 +15,7 @@ Each member of the household logs their own expenditures against a shared set of
 | Database | PostgreSQL 15 (dimensional star schema) |
 | Analytics | Tableau Cloud, via a `.hyper` extract published by an in-app ETL |
 | Runtime | Docker Compose |
-| Dependencies | Poetry, one project per service |
+| Dependencies | uv for the backend, npm for the web app, Poetry for the legacy Streamlit frontend |
 
 ## Running it
 
@@ -33,7 +33,7 @@ The backend applies any pending database migrations before it starts serving, so
 | API docs (Swagger) | http://localhost:8000/docs |
 | pgAdmin | http://localhost:5050 |
 
-Both application containers bind-mount their source, so code edits reload without a rebuild. Rebuild only after changing `pyproject.toml` or `poetry.lock`:
+Both application containers bind-mount their source, so code edits reload without a rebuild. Rebuild only after changing `pyproject.toml` or the lock file (`uv.lock` for the backend, `poetry.lock` for the legacy frontend):
 
 ```bash
 docker compose build --no-cache backend
@@ -81,12 +81,12 @@ docker compose exec backend python reset_password.py someone@example.com
 
 ### Running a service outside Docker
 
-Each service is a self-contained Poetry project.
+The backend is a uv project; the legacy Streamlit frontend is still a Poetry project.
 
 ```bash
 docker compose up -d db      # database only
 
-cd backend  && poetry install && poetry run alembic upgrade head && poetry run uvicorn main:app --reload
+cd backend  && uv sync && uv run alembic upgrade head && uv run uvicorn main:app --reload
 cd frontend && poetry install && poetry run streamlit run Home.py
 ```
 

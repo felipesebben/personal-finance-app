@@ -15,20 +15,29 @@ RUN apt-get update \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists*
 
-# Install poetry
-RUN pip install poetry
+# Install uv (one static binary, copied from its official image; pinned so a
+# new uv release can't change the build)
+COPY --from=ghcr.io/astral-sh/uv:0.12.7 /uv /uvx /bin/
 
 # Set the working directory in the container
 WORKDIR /app
 
 # Copy only the files needed for dependency installation
-COPY pyproject.toml poetry.lock ./
+COPY pyproject.toml uv.lock ./
 
 # Install project dependencies
-#   - --no-root: don't install the project as a package
-#   - --with dev: include pytest/httpx so tests run inside the container
-RUN poetry config virtualenvs.create false \
-     && poetry install --no-root --with dev --no-interaction --no-ansi
+#   - UV_PROJECT_ENVIRONMENT=/usr/local: install into the image's own Python
+#     instead of a .venv, so uvicorn, alembic and pytest are on PATH for
+#     docker-compose's `command:` (and ./backend's bind mount can't hide them)
+#   - --frozen: install exactly what uv.lock says; fail rather than re-resolve
+#   - --no-install-project: the backend isn't a package, only its dependencies
+#   - --inexact: leave what the image already has (pip) instead of removing
+#     everything uv.lock doesn't list
+#   - --no-cache: nothing kept after the install, so the image stays small
+#   - the dev group (pytest/httpx) is included by default, so tests run inside
+#     the container
+ENV UV_PROJECT_ENVIRONMENT=/usr/local
+RUN uv sync --frozen --no-install-project --inexact --no-cache
 
 # Copy the rest of the application code into the container
 COPY . .
