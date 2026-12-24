@@ -118,8 +118,18 @@ class FactExpenditure(Base):
         nullable=True,
     )
 
+    # Removing an expense keeps the row (soft delete): deleted_at set means it
+    # counts nowhere and only the Removed view shows it, until restored. Both
+    # NULL on a live expense; deleting that account keeps the time and forgets who.
+    deleted_at = Column(DateTime(timezone=True), nullable=True)
+    deleted_by_user_id = Column(
+        Integer, ForeignKey("dim_user.user_id", name="fk_fact_expenditures_deleted_by", ondelete="SET NULL"),
+        nullable=True,
+    )
+
     # Define the relationships
     user = relationship("DimUser", back_populates="expenditures", foreign_keys=[user_id])
+    deleted_by = relationship("DimUser", foreign_keys=[deleted_by_user_id])
     updated_by = relationship("DimUser", foreign_keys=[updated_by_user_id])
     category = relationship("DimCategory")
     payment_method = relationship("DimPaymentMethod")

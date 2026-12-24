@@ -142,10 +142,17 @@ class ShareItem(BaseModel):
     user_id: int
     share_pct: Decimal = Field(gt=0, le=1, max_digits=5, decimal_places=4)
 
+class Me(BaseModel):
+    user_id: int
+    is_admin: bool
+
+
 class ExpenditureCreate(BaseModel):
     transaction_timestamp: datetime
     price: Decimal = Field(gt=0, max_digits=10, decimal_places=2)
     user_id: int | None = None
+    # Who paid, when it isn't the person logging it. Admins only.
+    paid_by_user_id: int | None = None
     category_id: int
     payment_method_id: int
     nature: str = "Normal"
@@ -212,8 +219,8 @@ def check_shares(shares: List[ShareItem]) -> None:
 
 class ExpenditureUpdate(BaseModel):
     """
-    PATCH /expenditures/{id}: only the fields sent change. The payer
-    (user_id) can't: it's who logged it. The rules of a new expense apply
+    PATCH /expenditures/{id}: only the fields sent change. The payer changes
+    only through paid_by_user_id, which is for admins. The rules of a new expense apply
     to the result (installment within total, a treat only when shared, a
     pet only on a pet category).
 
@@ -224,6 +231,7 @@ class ExpenditureUpdate(BaseModel):
     household ratio.
     """
     transaction_timestamp: datetime | None = None
+    paid_by_user_id: int | None = None
     price: Decimal | None = Field(None, gt=0, max_digits=10, decimal_places=2)
     category_id: int | None = None
     payment_method_id: int | None = None
@@ -297,6 +305,9 @@ class ExpenditureRead(BaseModel):
     # None too when the editor's account has since been deleted.
     updated_at: datetime | None = None
     updated_by: User | None = None
+    # Set only on a removed expense (GET /expenditures/removed).
+    deleted_at: datetime | None = None
+    deleted_by: User | None = None
 
     class Config:
         from_attributes = True
