@@ -305,3 +305,39 @@ class MapProductAlias(Base):
     __table_args__ = (
         CheckConstraint("source IN ('manual', 'model', 'llm')", name="ck_alias_source"),
     )
+
+
+class FactReceipt(Base):
+    """One purchase, read from a saved page, and the expense it became."""
+    __tablename__ = "fact_receipt"
+
+    receipt_id = Column(Integer, primary_key=True)
+    chave = Column(CHAR(44), ForeignKey("raw_nfce_page.chave"), nullable=False)
+    store_id = Column(Integer, ForeignKey("dim_store.store_id"), nullable=False)
+    # Who imported it; who paid is on the expense.
+    user_id = Column(Integer, ForeignKey("dim_user.user_id"), nullable=False)
+    expenditure_id = Column(Integer, ForeignKey("fact_expenditures.expenditure_id"), nullable=False)
+    purchased_at = Column(DateTime(timezone=True), nullable=False)
+    gross_total = Column(Numeric(10, 2), nullable=False)
+    discount = Column(Numeric(10, 2), nullable=False)
+    freight = Column(Numeric(10, 2), nullable=False)
+    amount_paid = Column(Numeric(10, 2), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("chave", name="uq_receipt_chave"),
+        UniqueConstraint("expenditure_id", name="uq_receipt_expenditure"),
+    )
+
+
+class FactReceiptItem(Base):
+    """One printed line of a receipt, with prices as printed."""
+    __tablename__ = "fact_receipt_item"
+
+    receipt_id = Column(Integer, ForeignKey("fact_receipt.receipt_id", ondelete="CASCADE"), primary_key=True)
+    line_no = Column(Integer, primary_key=True)
+    code = Column(String(30), nullable=False)
+    raw_description = Column(String(255), nullable=False)
+    quantity = Column(Numeric(10, 3), nullable=False)
+    unit = Column(String(10), nullable=False)
+    unit_price = Column(Numeric(12, 4), nullable=False)
+    line_total = Column(Numeric(10, 2), nullable=False)
