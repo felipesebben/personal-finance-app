@@ -18,6 +18,10 @@ SAO_PAULO = ZoneInfo("America/Sao_Paulo")
 INFO_LINE = re.compile(
     r"Número:\s*(\d+)\s*Série:\s*(\d+)\s*Emissão:\s*(\d{2}/\d{2}/\d{4} \d{2}:\d{2}:\d{2})"
     )
+# What says who bought: the "Consumidor" block, and a loyalty member's name in the free text.
+CONSUMER_BLOCK = re.compile(r"(<h4>Consumidor</h4>\s*<ul[^>]*>).*?(</ul>)", re.S)
+MEMBER_NAME = re.compile(r"(SOCIO:)[^#<]*")
+CPF = re.compile(r"\d{3}\.\d{3}\.\d{3}-\d{2}")
 
 def parse_chave(chave: str) -> dict:
     digits = chave.replace(" ", "")
@@ -63,6 +67,14 @@ def fetch_nfce(url: str, transport: httpx.BaseTransport | None = None) -> str:
         response = client.get(url)
     response.raise_for_status()
     return response.content.decode("utf-8")
+
+def mask_consumer(html: str) -> str:
+    """Remove who bought from a page, so it can be kept or committed."""
+    html = CONSUMER_BLOCK.sub(r"\1<li><strong>Consumidor não identificado</strong></li>\2", html)
+    html = MEMBER_NAME.sub(r"\1 removido", html)
+    if CPF.search(html):
+        raise ValueError("A CPF is still on the page")
+    return html
 
 def parse_brl(text: str) -> Decimal:
     """'1.234,56' -> Decimal('1234.56')"""

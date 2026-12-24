@@ -1,3 +1,4 @@
+import os
 import re
 from decimal import Decimal
 from pathlib import Path
@@ -7,7 +8,7 @@ from zoneinfo import ZoneInfo
 import pytest
 import httpx
 
-from receipts.nfce import fetch_nfce, parse_chave, parse_nfce
+from receipts.nfce import fetch_nfce, mask_consumer, parse_chave, parse_nfce
 
 # First Zaffari Receipt, as the page shows it (11 groups of 4).
 CHAVE = "4326 1193 0150 0600 0890 6510 3000 9072 7119 7905 3620"
@@ -165,3 +166,35 @@ def test_parse_nfce_rejects_payments_that_dont_add_up():
     html = read_fixture(CHAVE).replace('<span class="totalNumb">375,43', '<span class="totalNumb">375,00', 1)
     with pytest.raises(ValueError, match="payments"):
         parse_nfce(html)
+
+def test_mask_consumer_removes_who_bought():
+    fake = "<li><strong>CPF: </strong>000.000.000-00</li><li><strong>Nome: </strong>FULANA DE TAL</li>"
+    html = read_fixture(CHAVE).replace("<li><strong>Consumidor não identificado</strong></li>", fake)
+    html += "<li>#SOCIO: 123 FULANA#</li>"
+    assert "FULANA DE TAL" in html
+
+    masked = mask_consumer(html)
+
+    assert "000.000.000-00" not in masked
+    assert "FULANA" not in masked
+    assert parse_nfce(masked) == parse_nfce(read_fixture(CHAVE))
+
+def test_mask_consumer_refuses_a_cpf_it_did_not_remove():
+    html = read_fixture(CHAVE) + "<li>CPF 000.000.000-00</li>"
+    with pytest.raises(ValueError, match="CPF"):
+        mask_consumer(html)
+
+# The fixtures by default; point NFCE_PAGES at another folder to check every saved page.
+PAGES = Path(os.getenv("NFCE_PAGES") or FIXTURES)
+
+@pytest.mark.parametrize("page", sorted(PAGES.glob("*.html")), ids=lambda page: page.stem[-10:])
+def test_every_page_parses(page):
+    html = page.read_text(encoding="utf-8")
+    nfce = parse_nfce(html)
+    assert nfce["chave"] == page.stem
+    assert parse_nfce(mask_consumer(html)) == nfce
+
+def test_fixtures_say_nothing_about_who_bought():
+    for page in FIXTURES.glob("*.html"):
+        html = page.read_text(encoding="utf-8")
+        assert mask_consumer(html) == html, page.name
