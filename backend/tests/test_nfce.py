@@ -1,3 +1,4 @@
+import os
 import re
 from decimal import Decimal
 from pathlib import Path
@@ -182,3 +183,18 @@ def test_mask_consumer_refuses_a_cpf_it_did_not_remove():
     html = read_fixture(CHAVE) + "<li>CPF 000.000.000-00</li>"
     with pytest.raises(ValueError, match="CPF"):
         mask_consumer(html)
+
+# The fixtures by default; point NFCE_PAGES at another folder to check every saved page.
+PAGES = Path(os.getenv("NFCE_PAGES") or FIXTURES)
+
+@pytest.mark.parametrize("page", sorted(PAGES.glob("*.html")), ids=lambda page: page.stem[-10:])
+def test_every_page_parses(page):
+    html = page.read_text(encoding="utf-8")
+    nfce = parse_nfce(html)
+    assert nfce["chave"] == page.stem
+    assert parse_nfce(mask_consumer(html)) == nfce
+
+def test_fixtures_say_nothing_about_who_bought():
+    for page in FIXTURES.glob("*.html"):
+        html = page.read_text(encoding="utf-8")
+        assert mask_consumer(html) == html, page.name
