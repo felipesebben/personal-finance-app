@@ -18,6 +18,8 @@ os.environ.setdefault("SECRET_KEY", "test-only-secret-key")
 # Tests sign up throwaway accounts, so an allowlist in the developer's .env
 # must not apply; the allowlist tests set it explicitly.
 os.environ["ALLOWED_SIGNUP_EMAILS"] = ""
+# Nobody is an admin unless a test says so.
+os.environ["ADMIN_EMAILS"] = ""
 # Never send real email from tests, whatever the developer's .env says.
 os.environ["EMAIL_BACKEND"] = "console"
 

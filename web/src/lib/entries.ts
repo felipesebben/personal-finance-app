@@ -52,6 +52,8 @@ export interface Expense {
   splits?: SplitRef[]
   updated_at?: string | null
   updated_by?: UserRef | null
+  deleted_at?: string | null
+  deleted_by?: UserRef | null
 }
 
 export interface LocalTime {
@@ -118,13 +120,21 @@ export function editText(e: Expense): string {
   return `${who} · ${when.day.slice(8, 10)}/${when.day.slice(5, 7)} ${when.time}`
 }
 
-/** Who logged it, and who last changed it and when, in a sentence. */
+/** Who paid it, and who last changed it and when, in a sentence. */
 export function traceText(e: Expense): string {
-  const logged = `Logged by ${nameOf(e.user)}.`
+  const logged = `Paid by ${nameOf(e.user)}.`
   if (!e.updated_at) return `${logged} Never edited.`
   const when = local(e.updated_at)
   const who = e.updated_by ? nameOf(e.updated_by) : 'an account since deleted'
   return `${logged} Last edited by ${who} on ${longDay(when.day, false)} at ${when.time}.`
+}
+
+/** 'Removed by Ana on 3 August at 14:02.' for a removed expense. */
+export function removedText(e: Expense): string {
+  if (!e.deleted_at) return ''
+  const when = local(e.deleted_at)
+  const who = e.deleted_by ? nameOf(e.deleted_by) : 'an account since deleted'
+  return `Removed by ${who} on ${longDay(when.day, false)} at ${when.time}.`
 }
 
 export interface EntryRow {

@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from jose import JWTError , jwt
 from sqlalchemy.orm import Session, aliased, joinedload, selectinload
-from sqlalchemy import exists, or_, func, select
+from sqlalchemy import and_, exists, or_, func, select
 from sqlalchemy.exc import IntegrityError
 from typing import List
 from decimal import Decimal
@@ -81,11 +81,21 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
     return user
     
 
+# Removed expenses keep their row (soft delete) and count nowhere: every query
+# that reads expenses filters on this, except the Removed view and restore.
+LIVE = models.FactExpenditure.deleted_at.is_(None)
+
+
 def visible_to(user: models.DimUser):
+    """The live expenditures a user may see, edit or remove (see paid_or_shared_by)."""
+    return and_(LIVE, paid_or_shared_by(user))
+
+
+def paid_or_shared_by(user: models.DimUser):
     """
-    The expenditures a user may see or delete: ones they paid, plus ones
-    they hold a share of. Derived from allocation rows, so an account
-    outside the household never sees the household's shared expenses.
+    Expenditures a user paid or holds a share of, removed ones included.
+    Derived from allocation rows, so an account outside the household never
+    sees the household's shared expenses.
     """
     mine = aliased(models.FactExpenditureSplit)
     return or_(
@@ -121,14 +131,28 @@ def split_errors(db: Session):
 
 
 # Create a POST endpoint at the URL /expenditures/.
-def possible_duplicates(db: Session, user: models.DimUser, e: schemas.ExpenditureCreate) -> list:
+def resolve_payer(db: Session, user: models.DimUser, requested: int | None, current: int) -> int:
+    """
+    Who paid: `current` (the person logging it, or the stored payer) unless an
+    admin names another household member.
+    """
+    if requested is None or requested == current:
+        return current
+    if not settings.is_admin(user.email):
+        raise HTTPException(status_code=403, detail="Only an admin can change who paid.")
+    if db.get(models.HouseholdSetting, requested) is None:
+        raise HTTPException(status_code=400, detail="Only a household member can be the payer.")
+    return requested
+
+
+def possible_duplicates(db: Session, user: models.DimUser, e: schemas.ExpenditureCreate, payer_id: int) -> list:
     """
     Expenses the caller can see that this one would probably duplicate: on
     the same São Paulo day (the time is ignored, since a backfilled expense
     gets whatever time it was typed), at the same price, in the same
     category, and either
 
-    - logged by the caller with every other field the same too (payment
+    - paid by the same person with every other field the same too (payment
       method, nature, installments, pet, shared or not, "on me"), or
     - a shared expense logged by someone else, when this one is shared:
       the partner probably logged the same bill, maybe with their own card.
@@ -151,10 +175,10 @@ def possible_duplicates(db: Session, user: models.DimUser, e: schemas.Expenditur
     mine = (e.payment_method_id, e.nature, e.current_installment, e.total_installments, e.pet_id, e.is_treat, e.is_shared)
     return [
         f for f in candidates
-        if (f.user_id == user.user_id
+        if (f.user_id == payer_id
             and (f.payment_method_id, f.nature, f.current_installment, f.total_installments,
                  f.pet_id, f.is_treat, f.has_other_share) == mine)
-        or (f.user_id != user.user_id and f.has_other_share and e.is_shared)
+        or (f.user_id != payer_id and f.has_other_share and e.is_shared)
     ]
 
 
@@ -170,7 +194,8 @@ def create_expenditure(
     # Remove user_id from the request JSON for fraud prevention, and
     # is_shared and shares, which are instructions for the split below
     # rather than stored columns.
-    expenditure_data = expenditure.model_dump(exclude={"user_id", "is_shared", "shares", "allow_duplicate"})
+    expenditure_data = expenditure.model_dump(exclude={"user_id", "paid_by_user_id", "is_shared", "shares", "allow_duplicate"})
+    payer_id = resolve_payer(db, current_user, expenditure.paid_by_user_id, current_user.user_id)
     expenditure_data["created_at"] = datetime.now(timezone.utc)
     if expenditure.pet_id is not None:
         category = db.get(models.DimCategory, expenditure.category_id)
@@ -181,7 +206,7 @@ def create_expenditure(
     shares = [(s.user_id, s.share_pct) for s in expenditure.shares] if expenditure.shares else None
 
     if not expenditure.allow_duplicate:
-        duplicates = possible_duplicates(db, current_user, expenditure)
+        duplicates = possible_duplicates(db, current_user, expenditure, payer_id)
         if duplicates:
             raise HTTPException(status_code=409, detail={
                 "message": "This looks like an expense that's already logged.",
@@ -206,7 +231,7 @@ def create_expenditure(
     # the allocation rows written by add_expenditure are what make it shared.
     with split_errors(db):
         db_expenditure = add_expenditure(
-            db, current_user.user_id,  # force the logged-in user as payer
+            db, payer_id,  # the logged-in user, unless an admin said otherwise
             expenditure_data, shared=expenditure.is_shared, shares=shares,
         )
 
@@ -592,6 +617,25 @@ def get_expenditures(db: Session = Depends(get_db),
         .options(*EXPENDITURE_READ_LOADS)
         .all()
     )
+    return with_my_share(db, current_user, expenditures)
+
+
+@app.get("/expenditures/removed", response_model=List[schemas.ExpenditureRead])
+def get_removed_expenditures(db: Session = Depends(get_db),
+                             current_user: models.DimUser = Depends(get_current_user)):
+    """The removed expenditures the current user paid or holds a share of, last removed first."""
+    fact = models.FactExpenditure
+    expenditures = (
+        db.query(fact)
+        .filter(~LIVE, paid_or_shared_by(current_user))
+        .options(*EXPENDITURE_READ_LOADS, joinedload(fact.deleted_by))
+        .order_by(fact.deleted_at.desc())
+        .all()
+    )
+    return with_my_share(db, current_user, expenditures)
+
+
+def with_my_share(db: Session, current_user: models.DimUser, expenditures: list) -> list:
     split = models.FactExpenditureSplit
     my_shares = dict(
         db.query(split.expenditure_id, split.share_amount)
@@ -624,7 +668,7 @@ def get_balances(
     shared_ids = (
         db.query(split.expenditure_id)
         .join(fact, fact.expenditure_id == split.expenditure_id)
-        .filter(split.user_id != fact.user_id)
+        .filter(split.user_id != fact.user_id, LIVE)
     )
     if month:
         local_month = func.to_char(func.timezone("America/Sao_Paulo", fact.transaction_timestamp), "YYYY-MM")
@@ -741,7 +785,7 @@ def get_summary(
         )
         .join(fact, fact.expenditure_id == split.expenditure_id)
         .outerjoin(category, category.category_id == fact.category_id)
-        .filter(split.user_id == current_user.user_id, local_month.in_([month, previous]))
+        .filter(split.user_id == current_user.user_id, local_month.in_([month, previous]), LIVE)
         .group_by("month", "shared", "category", "cost_type")
         .all()
     )
@@ -749,7 +793,7 @@ def get_summary(
     # Full price of shared expenses in both months, whoever paid.
     household = dict(
         db.query(local_month, func.sum(fact.price))
-        .filter(is_shared, local_month.in_([month, previous]))
+        .filter(is_shared, local_month.in_([month, previous]), LIVE)
         .group_by(local_month)
         .all()
     )
@@ -975,12 +1019,12 @@ def joint_status(db: Session, method: models.DimPaymentMethod, today: date) -> s
             entry.payment_method_id == method.payment_method_id, entry.kind == "deposit", after_entry,
         ).scalar()
         spent_since = db.query(func.coalesce(func.sum(fact.price), 0)).filter(
-            fact.payment_method_id == method.payment_method_id, after_spend,
+            fact.payment_method_id == method.payment_method_id, after_spend, LIVE,
         ).scalar()
         balance = start + deposits_since - spent_since
 
     # The pace: daily spending for this month and the months behind "usual".
-    first_spend = db.query(func.min(local_day)).filter(fact.payment_method_id == method.payment_method_id).scalar()
+    first_spend = db.query(func.min(local_day)).filter(fact.payment_method_id == method.payment_method_id, LIVE).scalar()
     first_entry = db.query(func.min(func.date(func.timezone("America/Sao_Paulo", entry.entry_at)))).filter(
         entry.payment_method_id == method.payment_method_id,
     ).scalar()
@@ -989,7 +1033,7 @@ def joint_status(db: Session, method: models.DimPaymentMethod, today: date) -> s
     window_start = history[-1] if history else joint_logic.month_start(today)
     daily = dict(
         db.query(local_day, func.sum(fact.price))
-        .filter(fact.payment_method_id == method.payment_method_id, local_day >= window_start, local_day <= today)
+        .filter(fact.payment_method_id == method.payment_method_id, local_day >= window_start, local_day <= today, LIVE)
         .group_by(local_day)
         .all()
     )
@@ -1039,6 +1083,12 @@ def get_joint_status(
     return [joint_status(db, m, today) for m in methods]
 
 # --- Delete Endpoints ---
+
+@app.get("/users/me", response_model=schemas.Me)
+def get_me(current_user: models.DimUser = Depends(get_current_user)):
+    """Who is logged in, and whether they may set who paid an expense."""
+    return schemas.Me(user_id=current_user.user_id, is_admin=settings.is_admin(current_user.email))
+
 
 @app.delete("/users/{user_id}")
 def delete_user(
@@ -1155,6 +1205,10 @@ def update_expenditure(
     changed = [f for f in EDITABLE if stored(f) != new[f]]
     for f in changed:
         setattr(exp, f, new[f])
+    payer_id = resolve_payer(db, current_user, changes.paid_by_user_id, exp.user_id)
+    if payer_id != exp.user_id:
+        exp.user_id = payer_id
+        changed.append("user_id")
     db.flush()
 
     shares = [(s.user_id, s.share_pct) for s in changes.shares] if changes.shares else None
@@ -1183,8 +1237,9 @@ def delete_expenditure(
     db: Session = Depends(get_db),
     current_user: models.DimUser = Depends(get_current_user)):
     """
-    Delete an expenditure the current user paid or holds a share of
-    (see visible_to). Its allocation rows go with it (ON DELETE CASCADE).
+    Remove an expenditure the current user paid or holds a share of (see
+    visible_to). It is kept, with its split rows, but counts nowhere until
+    restored.
     """
     exp = (
         db.query(models.FactExpenditure)
@@ -1196,9 +1251,30 @@ def delete_expenditure(
     if not exp:
         raise HTTPException(status_code=404, detail="Expenditure not found (or you don't have permission)")
     
-    db.delete(exp)
+    exp.deleted_at = datetime.now(timezone.utc)
+    exp.deleted_by_user_id = current_user.user_id
     db.commit()
     return {"message": "Deleted successfully"}
+
+
+@app.post("/expenditures/{expenditure_id}/restore")
+def restore_expenditure(
+    expenditure_id: int,
+    db: Session = Depends(get_db),
+    current_user: models.DimUser = Depends(get_current_user)):
+    """Brings a removed expenditure back, split as it was."""
+    fact = models.FactExpenditure
+    exp = (
+        db.query(fact)
+        .filter(fact.expenditure_id == expenditure_id, ~LIVE, paid_or_shared_by(current_user))
+        .first()
+    )
+    if not exp:
+        raise HTTPException(status_code=404, detail="No removed expenditure like that")
+    exp.deleted_at = None
+    exp.deleted_by_user_id = None
+    db.commit()
+    return {"message": "Restored"}
 
 @app.post("/refresh", dependencies=[Depends(get_current_user)])
 def refresh_data():
@@ -1337,7 +1413,7 @@ def get_shared_analytics(
     rows = (
         query
         .filter(
-            fact.has_other_share, local_month.in_(window),
+            LIVE, fact.has_other_share, local_month.in_(window),
             or_(mine.user_id.isnot(None), fact.user_id == current_user.user_id),
         )
         .group_by("month", "primary_category", "sub_category", "cost_type", "nature")
@@ -1348,7 +1424,7 @@ def get_shared_analytics(
     first_date = (
         db.query(func.min(func.date(local_ts)))
         .outerjoin(mine, (mine.expenditure_id == fact.expenditure_id) & (mine.user_id == current_user.user_id))
-        .filter(fact.has_other_share, or_(mine.user_id.isnot(None), fact.user_id == current_user.user_id))
+        .filter(LIVE, fact.has_other_share, or_(mine.user_id.isnot(None), fact.user_id == current_user.user_id))
         .scalar()
     )
 
@@ -1429,7 +1505,7 @@ def get_shared_expenses(
         .outerjoin(category, category.category_id == fact.category_id)
         .outerjoin(method, method.payment_method_id == fact.payment_method_id)
         .filter(
-            fact.has_other_share, in_period(fact, month, day),
+            LIVE, fact.has_other_share, in_period(fact, month, day),
             or_(mine.user_id.isnot(None), fact.user_id == current_user.user_id),
         )
     )
@@ -1449,7 +1525,7 @@ def get_shared_expenses(
 
 def personal_to(user: models.DimUser):
     fact = models.FactExpenditure
-    return (fact.user_id == user.user_id) & ~fact.has_other_share
+    return LIVE & (fact.user_id == user.user_id) & ~fact.has_other_share
 
 
 @app.get("/analytics/personal", response_model=schemas.SharedAnalytics)
@@ -1597,7 +1673,7 @@ def daily_analytics(db: Session, user: models.DimUser, month: str | None, months
                      func.sum(func.coalesce(mine.share_amount, 0)).label("mine"),
                      func.count(fact.expenditure_id).label("count"))
             .outerjoin(mine, (mine.expenditure_id == fact.expenditure_id) & (mine.user_id == user.user_id))
-            .filter(fact.has_other_share, or_(mine.user_id.isnot(None), fact.user_id == user.user_id))
+            .filter(LIVE, fact.has_other_share, or_(mine.user_id.isnot(None), fact.user_id == user.user_id))
         )
     else:
         query = (
