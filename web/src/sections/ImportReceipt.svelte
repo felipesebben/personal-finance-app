@@ -212,7 +212,7 @@
     <Card title="Which receipts are already in?">
       <div class="list">
         {#each receipts as r (r.receipt_id)}
-          <button type="button" class="row" aria-expanded={opened === r.receipt_id}
+          <button type="button" class="receipt" aria-expanded={opened === r.receipt_id}
             onclick={() => (opened = opened === r.receipt_id ? null : r.receipt_id)}>
             <span>{r.store_name}<span class="caption">{longDay(dayOf(r.purchased_at))} · {r.item_count} items</span></span>
             <span class="amount">{formatBrl(cents(r.amount_paid))}</span>
@@ -234,10 +234,10 @@
   .choices { display: flex; flex-wrap: wrap; gap: 0.5rem; }
   .submit { min-height: 3rem; align-self: flex-start; min-width: 12rem; }
   .list { display: flex; flex-direction: column; }
-  .row { display: flex; justify-content: space-between; gap: 1rem; align-items: center; text-align: left;
+  .receipt { display: flex; justify-content: space-between; gap: 1rem; align-items: center; text-align: left;
     background: none; border: none; border-bottom: 0.5px solid var(--line); padding: 0.55rem 0; cursor: pointer;
     color: var(--ink); font: inherit; }
-  .row > span:first-child { display: flex; flex-direction: column; min-width: 0; }
+  .receipt > span:first-child { display: flex; flex-direction: column; min-width: 0; }
   .amount { flex: none; font-variant-numeric: tabular-nums; }
   @media (max-width: 560px) {
     .pair { grid-template-columns: minmax(0, 1fr); }
