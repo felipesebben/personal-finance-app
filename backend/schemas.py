@@ -541,3 +541,24 @@ class PasswordResetConfirm(BaseModel):
 
 class Message(BaseModel):
     detail: str
+
+
+class ReceiptImport(BaseModel):
+    url: str
+    category_id: int
+    payment_method_id: int
+    is_shared: bool = True
+    # Link to an expense already typed in, instead of creating one.
+    expenditure_id: int | None = None
+    # Create a new expense even though one like it is logged.
+    allow_duplicate: bool = False
+
+
+class ReceiptImported(BaseModel):
+    receipt_id: int
+    expenditure_id: int
+    store_name: str
+    amount_paid: Decimal
+    item_count: int
+    already_imported: bool = False
+    expense_removed: bool = False
