@@ -47,6 +47,9 @@ PROTECTED_ROUTES = [
     ("delete", "/expenditures/1"),
     ("post", "/refresh"),
     ("post", "/receipts/nfce"),
+    ("get", "/receipts/"),
+    ("get", "/receipts/1"),
+
 ]
 
 # Deliberately reachable without a token: you can't log in before you have an
