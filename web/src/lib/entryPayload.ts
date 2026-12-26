@@ -26,6 +26,8 @@ export interface FormState {
   nature: string
   date: string
   time: string
+  /** Who paid, only when an admin picked someone else than it would be; else null. */
+  paidBy?: number | null
 }
 
 export type Payload = Record<string, unknown>
@@ -79,10 +81,11 @@ export function basePayload(s: FormState, categories: CategoryRef[], methods: Me
   return payload
 }
 
-/** POST /expenditures/: the API sets the payer from the token; the dummy user_id stays for compatibility. */
+/** POST /expenditures/: the payer is the logged-in person (the dummy user_id stays for compatibility) unless paidBy. */
 export function createPayload(s: FormState, categories: CategoryRef[], methods: MethodRef[]): Payload {
   const payload: Payload = { ...basePayload(s, categories, methods), user_id: 0 }
   if (s.petId !== null) payload.pet_id = s.petId
+  if (s.paidBy != null) payload.paid_by_user_id = s.paidBy
   return payload
 }
 
@@ -112,6 +115,7 @@ export function editPayload(s: FormState, e: Expense, original: FormValues,
     out.current_installment = s.currentInstallment
   }
   if (s.petId !== (e.pet?.pet_id ?? null)) out.pet_id = s.petId
+  if (s.paidBy != null) out.paid_by_user_id = s.paidBy
   if (s.shared && s.customShares) {
     if (!original.shared || !sameShares(original.custom, s.customShares)) out.shares = next.shares
   } else if (s.shared && original.custom !== null) {

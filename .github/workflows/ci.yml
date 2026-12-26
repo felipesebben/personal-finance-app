@@ -46,20 +46,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
+      - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"
 
-      - name: Install Poetry
-        run: pip install poetry
-
+      # Exactly what uv.lock says, dev group (pytest/httpx) included.
       - name: Install dependencies
-        run: |
-          poetry config virtualenvs.in-project true
-          poetry install --no-root --with dev --no-interaction --no-ansi
+        run: uv sync --frozen
 
       - name: Run tests
-        run: poetry run pytest -v
+        run: uv run pytest -v
 
   # The Svelte frontend: unit tests of the pure helpers (vitest), the type
   # check (svelte-check + tsc) and a production build. No API needed.

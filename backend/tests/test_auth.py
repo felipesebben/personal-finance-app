@@ -5,6 +5,9 @@ from conftest import expenditure_payload, signup_and_login
 
 PROTECTED_ROUTES = [
     ("get", "/users/"),
+    ("get", "/users/me"),
+    ("get", "/expenditures/removed"),
+    ("post", "/expenditures/1/restore"),
     ("get", "/categories/"),
     ("post", "/token/refresh"),
     ("post", "/joint/entries"),
@@ -43,6 +46,12 @@ PROTECTED_ROUTES = [
     ("put", "/category_targets/"),
     ("delete", "/expenditures/1"),
     ("post", "/refresh"),
+    ("post", "/receipts/nfce"),
+    ("get", "/receipts/"),
+    ("get", "/receipts/1"),
+    ("get", "/stores/"),
+    ("patch", "/stores/1"),
+
 ]
 
 # Deliberately reachable without a token: you can't log in before you have an

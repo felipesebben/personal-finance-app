@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  ALL_PETS, NO_INSTITUTION, entryRows, filterEntries, formValues, recentTemplates, summary, traceText, whatText,
+  ALL_PETS, NO_INSTITUTION, entryRows, filterEntries, formValues, recentTemplates, summary, removedText, traceText, whatText,
   type Expense,
 } from './entries'
 import { backfillLines, duplicateLines } from './entryChecks'
@@ -50,9 +50,9 @@ describe('entries', () => {
   })
 
   it('writes the trace in words', () => {
-    expect(traceText(expense())).toBe('Logged by Me. Never edited.')
+    expect(traceText(expense())).toBe('Paid by Me. Never edited.')
     const edited = expense(1, undefined, undefined, { updated_at: '2026-10-18T17:02:00+00:00', updated_by: HER })
-    expect(traceText(edited)).toBe('Logged by Me. Last edited by Her on 18 October at 14:02.')
+    expect(traceText(edited)).toBe('Paid by Me. Last edited by Her on 18 October at 14:02.')
     const gone = expense(1, undefined, undefined, { updated_at: '2026-10-18T17:02:00+00:00', updated_by: null })
     expect(traceText(gone)).toContain('an account since deleted')
   })
@@ -177,5 +177,13 @@ describe('fillRest', () => {
     expect(fillRest({ 1: 50, 2: 30, 3: 20 }, 1)).toEqual({ 1: 50, 2: 30, 3: 20 })
     expect(fillRest({ 1: 70, 2: 0, 3: 0 }, 1)).toEqual({ 1: 70, 2: 0, 3: 0 })
     expect(fillRest({ 1: 40 }, 1)).toEqual({ 1: 40 })
+  })
+})
+
+describe('removedText', () => {
+  it('says who removed it and when, in São Paulo time', () => {
+    expect(removedText(expense())).toBe('')
+    expect(removedText(expense(1, undefined, undefined, { deleted_at: '2026-10-18T17:02:00Z', deleted_by: HER })))
+      .toBe('Removed by Her on 18 October at 14:02.')
   })
 })

@@ -53,7 +53,8 @@ def extract_data(engine=None):
     JOIN dim_user p ON f.user_id = p.user_id
     JOIN dim_category c ON f.category_id = c.category_id
     JOIN dim_payment_method pm ON f.payment_method_id = pm.payment_method_id
-    LEFT JOIN dim_pet pet ON pet.pet_id = f.pet_id;    
+    LEFT JOIN dim_pet pet ON pet.pet_id = f.pet_id
+    WHERE f.deleted_at IS NULL;
     """
 
     try:
@@ -109,6 +110,7 @@ JOIN dim_user payer ON payer.user_id = f.user_id
 LEFT JOIN dim_category c ON c.category_id = f.category_id
 LEFT JOIN dim_payment_method pm ON pm.payment_method_id = f.payment_method_id
 LEFT JOIN dim_pet pet ON pet.pet_id = f.pet_id
+WHERE f.deleted_at IS NULL
 ORDER BY s.expenditure_id, s.user_id;
 """
 
@@ -168,6 +170,7 @@ WITH alloc AS (
         LEAST(GREATEST(COALESCE(f.current_installment, 1), 1), GREATEST(COALESCE(f.total_installments, 1), 1)) AS cur
     FROM fact_expenditure_split s
     JOIN fact_expenditures f ON f.expenditure_id = s.expenditure_id
+    WHERE f.deleted_at IS NULL
 )
 SELECT
     a.expenditure_id,
@@ -340,12 +343,13 @@ last_billed AS (
               - LEAST(GREATEST(COALESCE(f.current_installment, 1), 1), GREATEST(COALESCE(f.total_installments, 1), 1)))
              * interval '1 month' AS d
     FROM fact_expenditures f
+    WHERE f.deleted_at IS NULL
 ),
 bounds AS (
     SELECT
         date_trunc('year', LEAST(
             (SELECT d FROM today),
-            (SELECT MIN((transaction_timestamp AT TIME ZONE 'America/Sao_Paulo')::date) FROM fact_expenditures),
+            (SELECT MIN((transaction_timestamp AT TIME ZONE 'America/Sao_Paulo')::date) FROM fact_expenditures WHERE deleted_at IS NULL),
             (SELECT MIN((settled_at AT TIME ZONE 'America/Sao_Paulo')::date) FROM fact_settlement)
         ))::date AS first_day,
         (date_trunc('year', GREATEST((SELECT d FROM today), (SELECT MAX(d) FROM last_billed)))

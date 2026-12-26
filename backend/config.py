@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     # Comma-separated emails allowed to sign up. Empty = anyone may sign up.
     # Stored lowercased, so the check is case-insensitive.
     allowed_signup_emails: Annotated[frozenset[str], NoDecode] = frozenset()
+    # Comma-separated emails of the admins, who may set who paid an expense.
+    # Empty = nobody can: the payer is whoever logs it.
+    admin_emails: Annotated[frozenset[str], NoDecode] = frozenset()
 
     # --- Email / password reset (SMTP optional until sending via smtp) ---
     # "console" prints messages to the backend log (dev, tests, CI);
@@ -64,7 +67,7 @@ class Settings(BaseSettings):
     tableau_token_value: SecretStr | None = None
     tableau_project_name: str = "Finance App 2026"
 
-    @field_validator("allowed_signup_emails", mode="before")
+    @field_validator("allowed_signup_emails", "admin_emails", mode="before")
     @classmethod
     def parse_email_list(cls, v):
         if isinstance(v, str):
@@ -74,6 +77,9 @@ class Settings(BaseSettings):
     def signup_allowed(self, email: str) -> bool:
         """True when signup is open, or this email is on the allowlist."""
         return not self.allowed_signup_emails or email.strip().lower() in self.allowed_signup_emails
+
+    def is_admin(self, email: str) -> bool:
+        return email.strip().lower() in self.admin_emails
 
     @field_validator("secret_key")
     @classmethod

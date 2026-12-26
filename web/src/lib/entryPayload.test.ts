@@ -76,3 +76,14 @@ describe('editPayload', () => {
     expect(editPayload(state(), manual, o, categories, methods)).toEqual({ reset_split: true })
   })
 })
+
+describe('paid by', () => {
+  it('is sent only when an admin picked someone else', () => {
+    expect(createPayload(state(), categories, methods)).not.toHaveProperty('paid_by_user_id')
+    expect(createPayload(state({ paidBy: 2 }), categories, methods).paid_by_user_id).toBe(2)
+    const original = formValues(logged, [], {})
+    const same = state({ date: original.date, time: original.time })
+    expect(editPayload(same, logged, original, categories, methods)).toEqual({})
+    expect(editPayload({ ...same, paidBy: 2 }, logged, original, categories, methods)).toEqual({ paid_by_user_id: 2 })
+  })
+})

@@ -52,6 +52,12 @@
   const me = $derived(myUserId(household, session.email))
   const names = $derived(Object.fromEntries(household.map((m) => [m.user_id, m.user.full_name || m.user.email])))
 
+  // Admins may say someone else paid. null = as it would be: me, or the stored payer.
+  let isAdmin = $state(false)
+  let pickedPayer = $state<number | null>(null)
+  const storedPayer = $derived(expense ? expense.user?.user_id ?? null : me)
+  const payer = $derived(pickedPayer ?? storedPayer)
+
   // --- The form's values ---
   let priceText = $state('')
   let method = $state('')
@@ -83,6 +89,8 @@
         get<CategoryRef[]>('categories/'), get<MethodRef[]>('payment_methods/'),
         get<HouseholdMember[]>('household_settings/'), get<PetRef[]>('pets/'),
       ])
+      // Without the answer the form still works, just without the "Paid by" choice.
+      isAdmin = await get<{ is_admin: boolean }>('users/me').then((u) => u.is_admin, () => false)
       if (expense) {
         original = formValues(expense, pets, names)
         fill(original)
@@ -99,6 +107,7 @@
   /** Sets every field: from an expense's values, or empty and dated now. */
   function fill(v: FormValues | null) {
     priceText = v?.priceText ?? ''
+    pickedPayer = null
     method = v?.method ?? ''
     institution = v ? v.institution : ''
     const total = v?.totalInstallments ?? 1
@@ -168,7 +177,7 @@
     return pets.find((p) => p.name === pet)?.pet_id ?? null
   })
   const petMissing = $derived(isPetCategory && pets.length > 1 && !pet)
-  const others = $derived(household.filter((m) => m.user_id !== me).map((m) => m.user.full_name || m.user.email))
+  const others = $derived(household.filter((m) => m.user_id !== payer).map((m) => m.user.full_name || m.user.email))
   const members = $derived([...household].sort((a, b) => Number(a.user_id !== me) - Number(b.user_id !== me)))
   const customTotal = $derived(members.reduce((t, m) => t + (customShares[m.user_id] ?? 0), 0))
 
@@ -208,6 +217,7 @@
       price: price.cents, priceError: price.error, method, institution, totalInstallments: totalInst,
       currentInstallment: currentClamped, primary, sub, petId, petMissing, shared: isShared,
       treat: !isJoint && treat, nature, date, time,
+      paidBy: isAdmin && pickedPayer !== null && pickedPayer !== storedPayer ? pickedPayer : null,
       customShares: isShared && custom && household.length ? members.map((m) => [m.user_id, customShares[m.user_id] ?? 0]) : null,
     }
   }
@@ -360,6 +370,17 @@
     {/if}
 
     <div class="who">
+      {#if isAdmin && members.length > 1}
+        <label class="field narrow">
+          <span>Paid by</span>
+          <select value={payer} onchange={(e) => (pickedPayer = Number(e.currentTarget.value))}>
+            {#each members as m (m.user_id)}<option value={m.user_id}>{m.user.full_name || m.user.email}</option>{/each}
+          </select>
+        </label>
+        {#if payer !== me && !isShared}
+          <p class="hint">A personal expense paid by someone else is theirs alone: it won't show in your lists.</p>
+        {/if}
+      {/if}
       {#if isJoint}
         <label class="check"><input type="checkbox" checked disabled /> Shared household expense</label>
         <p class="hint">Paid from the joint account, so nobody owes anything for this. It still counts towards each person's share of spending.</p>
@@ -368,7 +389,8 @@
         <p class="hint">On: split between you by the household ratio and visible to both. Off: only yours, private to you.</p>
         {#if shared}
           <label class="check"><input type="checkbox" bind:checked={treat} />
-            It's on me: {others.join(' and ') || 'your partner'} doesn't pay their share back</label>
+            {payer === me ? "It's on me" : `${names[payer ?? 0] ?? 'The payer'} treated`}:
+            {others.join(' and ') || 'your partner'} doesn't pay their share back</label>
         {/if}
       {/if}
 

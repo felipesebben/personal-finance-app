@@ -138,11 +138,11 @@ def test_shares_naming_an_outsider_is_a_400_and_writes_nothing(client, household
 
 # --- delete --------------------------------------------------------------
 
-def test_delete_cascades_to_allocation_rows(client, household):
+def test_delete_keeps_the_expense_and_its_split(client, household):
     exp_id = create(client, household, is_shared=True)
-    assert len(splits_for(exp_id)) == 2
     assert client.delete(f"/expenditures/{exp_id}", headers=household["a"]).status_code == 200
-    assert splits_for(exp_id) == []
+    assert client.get("/expenditures/", headers=household["a"]).json() == []
+    assert len(splits_for(exp_id)) == 2
 
 
 # --- visibility ----------------------------------------------------------

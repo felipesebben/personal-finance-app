@@ -1,6 +1,7 @@
 <!--
   Entries: every expense you can see (yours, plus the shared ones), to audit
-  what was logged and fix it. Filter the list, pick a row, and the same form
+  what was logged and fix it. Deleting keeps it under Removed, with who
+  removed it and when, and a Restore button. Filter the list, pick a row, and the same form
   as Add expense opens with that expense filled in: Save changes edits it
   (PATCH, which leaves a trace of who changed it and when), or delete it.
   Shaping lives in lib/entries.ts, the form in sections/EntryForm.svelte.
@@ -8,18 +9,22 @@
 -->
 <script lang="ts">
   import { tick } from 'svelte'
-  import { del, get, session, showToast } from '../lib/session.svelte'
+  import { del, get, post, session, showToast } from '../lib/session.svelte'
   import { href } from '../lib/router.svelte'
   import { monthLabel, thisMonth } from '../lib/dates'
   import { cents, formatBrl } from '../lib/money'
-  import { KINDS, entryRows, filterEntries, summary, traceText, whatText, type Expense } from '../lib/entries'
+  import { KINDS, dmy, entryRows, filterEntries, kindText, local, paidWith, summary, removedText, traceText, whatText, type Expense } from '../lib/entries'
   import PageHeader from '../lib/ui/PageHeader.svelte'
   import Card from '../lib/ui/Card.svelte'
   import Message from '../lib/ui/Message.svelte'
   import Loading from '../lib/ui/Loading.svelte'
   import EntryForm from '../sections/EntryForm.svelte'
+  import Segmented from '../lib/ui/Segmented.svelte'
 
   let expenses = $state<Expense[] | null>(null)
+  let removed = $state<Expense[] | null>(null)
+  let view = $state('Logged')
+  let restoring = $state<number | null>(null)
   let error = $state('')
 
   let month = $state<string>(thisMonth())
@@ -37,7 +42,22 @@
     get<Expense[]>('expenditures/')
       .then((e) => (expenses = e))
       .catch((e) => (error = e instanceof Error ? e.message : 'Could not load the entries.'))
+    get<Expense[]>('expenditures/removed')
+      .then((e) => (removed = e))
+      .catch((e) => (error = e instanceof Error ? e.message : 'Could not load the removed entries.'))
   })
+
+  async function restore(e: Expense) {
+    restoring = e.expenditure_id
+    try {
+      await post(`expenditures/${e.expenditure_id}/restore`)
+      showToast(`Restored: ${whatText(e)} · ${formatBrl(cents(e.price))}`)
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not restore.', 'error')
+    } finally {
+      restoring = null
+    }
+  }
 
   const rows = $derived(entryRows(expenses))
   const byId = $derived(new Map((expenses ?? []).map((e) => [e.expenditure_id, e])))
@@ -64,10 +84,10 @@
     deleting = true
     try {
       await del(`expenditures/${e.expenditure_id}`)
-      showToast(`Deleted: ${whatText(e)} · ${formatBrl(cents(e.price))}`)
+      showToast(`Removed: ${whatText(e)} · ${formatBrl(cents(e.price))}`)
       selectedId = null
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Could not delete.', 'error')
+      showToast(err instanceof Error ? err.message : 'Could not remove.', 'error')
     } finally {
       deleting = false
       confirmDelete = false
@@ -75,10 +95,39 @@
   }
 </script>
 
-<PageHeader title="Entries" purpose="Every expense you can see: check what was logged, fix a mistake, or delete it." />
+<PageHeader title="Entries" purpose="Every expense you can see: check what was logged, fix a mistake, or remove it." />
+
+{#if expenses !== null && !error}
+  <div class="toolbar views">
+    <Segmented compact label="Which entries" options={['Logged', 'Removed']} bind:value={view} />
+  </div>
+{/if}
 
 {#if error}
   <Message tone="error">{error}</Message>
+{:else if view === 'Removed'}
+  <Card title="What was removed?">
+    {#if removed === null}
+      <Loading />
+    {:else if !removed.length}
+      <p class="caption">Nothing has been removed.</p>
+    {:else}
+      <p class="caption">These count in no total or balance.</p>
+      <ul class="removed">
+        {#each removed as e (e.expenditure_id)}
+          <li>
+            <div>
+              <span class="what">{whatText(e)} · {formatBrl(cents(e.price))}</span>
+              <span class="meta">{dmy(local(e.transaction_timestamp).day)} · {paidWith(e)} · {kindText(e)}</span>
+              <span class="meta">{removedText(e)}</span>
+            </div>
+            <button type="button" class="btn small" disabled={restoring === e.expenditure_id} onclick={() => restore(e)}>
+              {restoring === e.expenditure_id ? 'Restoring…' : 'Restore'}</button>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  </Card>
 {:else if expenses === null}
   <Loading />
 {:else if !expenses.length}
@@ -100,7 +149,7 @@
         </select>
       </label>
       <label class="field">
-        <span class="sr-only">Logged by</span>
+        <span class="sr-only">Paid by</span>
         <select class="compact" bind:value={loggedBy}>
           <option value="">Anyone</option>
           {#each people as p}<option value={p}>{p}</option>{/each}
@@ -125,12 +174,12 @@
       {#if !shown.length}
         <p class="caption">Nothing matches these filters.</p>
       {:else}
-        <p class="caption">{summary(shown)}. Pick a row to fix or delete it.</p>
+        <p class="caption">{summary(shown)}. Pick a row to fix or remove it.</p>
         <div class="table-wrap wide">
           <table class="data">
             <thead>
               <tr><th>When</th><th>What</th><th class="num">Price</th><th class="num">Your part</th><th>Paid with</th>
-                <th>Type</th><th>Logged by</th><th>Last edit</th></tr>
+                <th>Type</th><th>Paid by</th><th>Last edit</th></tr>
             </thead>
             <tbody>
               {#each shown as r (r.id)}
@@ -170,12 +219,12 @@
           {/key}
           <div class="delete">
             {#if !confirmDelete}
-              <button type="button" class="btn danger" onclick={() => (confirmDelete = true)}>Delete this expense</button>
+              <button type="button" class="btn danger" onclick={() => (confirmDelete = true)}>Remove this expense</button>
             {:else}
-              <Message tone="warn">It goes for good, with its split{selected.is_shared ? ' (for both of you)' : ''}.</Message>
+              <Message tone="warn">It stops counting anywhere{selected.is_shared ? ' (for both of you)' : ''}. You can restore it under Removed.</Message>
               <div class="row">
                 <button type="button" class="btn danger" disabled={deleting} onclick={() => remove(selected)}>
-                  {deleting ? 'Deleting…' : 'Delete it'}</button>
+                  {deleting ? 'Removing…' : 'Remove it'}</button>
                 <button type="button" class="btn" onclick={() => (confirmDelete = false)}>Keep it</button>
               </div>
             {/if}
@@ -187,6 +236,7 @@
 {/if}
 
 <style>
+  .views { margin-bottom: 0.75rem; }
   .search { flex: 1 1 14rem; max-width: 20rem; }
   .cats .chips { justify-content: flex-end; }
   .chips { display: flex; flex-wrap: wrap; gap: 0.35rem; }
@@ -194,6 +244,10 @@
     cursor: pointer; font-size: var(--t-footnote); color: var(--ink); }
   .chip.active { background: var(--brand); color: var(--on-brand); font-weight: 500; }
   .nowrap { white-space: nowrap; }
+  .removed { list-style: none; margin: 0; padding: 0; }
+  .removed li { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem;
+    border-bottom: 1px solid var(--hairline); padding: 0.65rem 0; }
+  .removed div { display: flex; flex-direction: column; gap: 0.15rem; }
   .cards { display: none; list-style: none; margin: 0; padding: 0; }
   .entry { display: flex; flex-direction: column; gap: 0.15rem; width: 100%; text-align: left; background: none;
     border: none; border-bottom: 1px solid var(--hairline); padding: 0.65rem 0.25rem; cursor: pointer; }

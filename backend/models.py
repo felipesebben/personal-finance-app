@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Boolean, CheckConstraint, Date, Integer, Numeric, DateTime, ForeignKey, String, UniqueConstraint, exists, func
+from sqlalchemy import Column, Boolean, CheckConstraint, Date, Integer, Numeric, DateTime, ForeignKey, String, UniqueConstraint, exists, func, CHAR, Text
 from sqlalchemy.orm import aliased, column_property, relationship
 from database import Base
 
@@ -118,8 +118,18 @@ class FactExpenditure(Base):
         nullable=True,
     )
 
+    # Removing an expense keeps the row (soft delete): deleted_at set means it
+    # counts nowhere and only the Removed view shows it, until restored. Both
+    # NULL on a live expense; deleting that account keeps the time and forgets who.
+    deleted_at = Column(DateTime(timezone=True), nullable=True)
+    deleted_by_user_id = Column(
+        Integer, ForeignKey("dim_user.user_id", name="fk_fact_expenditures_deleted_by", ondelete="SET NULL"),
+        nullable=True,
+    )
+
     # Define the relationships
     user = relationship("DimUser", back_populates="expenditures", foreign_keys=[user_id])
+    deleted_by = relationship("DimUser", foreign_keys=[deleted_by_user_id])
     updated_by = relationship("DimUser", foreign_keys=[updated_by_user_id])
     category = relationship("DimCategory")
     payment_method = relationship("DimPaymentMethod")
@@ -236,3 +246,98 @@ class PasswordResetToken(Base):
     )
 
     user = relationship("DimUser")
+
+
+class DimStore(Base):
+    """One branch of a supermarket. The chain is the first 8 digits of the CNPJ."""
+    __tablename__ = "dim_store"
+
+    store_id = Column(Integer, primary_key=True)
+    cnpj = Column(CHAR(14), nullable=False)
+    name = Column(String(255), nullable=False)
+    # What we call it, when the registered name isn't recognizable.
+    friendly_name = Column(String(255), nullable=True)
+    address = Column(String(255), nullable=False)
+    city = Column(String(100), nullable=False)
+    state = Column(CHAR(2), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("cnpj", name="uq_store_cnpj"),
+    )
+
+
+class RawNfcePage(Base):
+    """One fetched receipt page, stored only after mask_consumer()."""
+    __tablename__ = "raw_nfce_page"
+
+    chave = Column(CHAR(44), primary_key=True)
+    url = Column(Text, nullable=False)
+    html = Column(Text, nullable=False)
+    fetched_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    parser_version = Column(String(20), nullable=False)
+
+
+class DimProduct(Base):
+    """A product as we think of it, whichever chain sold it."""
+    __tablename__ = "dim_product"
+
+    product_id = Column(Integer, primary_key=True)
+    name = Column(String(255), nullable=False)
+    # The grocery taxonomy, separate from dim_category. Labelled in phase 4.
+    category = Column(String(100), nullable=True)
+    subcategory = Column(String(100), nullable=True)
+    size = Column(Numeric(10, 3), nullable=True)
+    size_unit = Column(String(5), nullable=True)
+
+
+class MapProductAlias(Base):
+    """One code and description at one chain, and the product it stands for."""
+    __tablename__ = "map_product_alias"
+
+    chain_cnpj = Column(CHAR(8), primary_key=True)
+    code = Column(String(30), primary_key=True)
+    raw_description = Column(String(255), primary_key=True)
+    # NULL until someone, or the model, says which product it is.
+    product_id = Column(Integer, ForeignKey("dim_product.product_id"), nullable=True)
+    source = Column(String(10), nullable=True)
+    confidence = Column(Numeric(5, 4), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("source IN ('manual', 'model', 'llm')", name="ck_alias_source"),
+    )
+
+
+class FactReceipt(Base):
+    """One purchase, read from a saved page, and the expense it became."""
+    __tablename__ = "fact_receipt"
+
+    receipt_id = Column(Integer, primary_key=True)
+    chave = Column(CHAR(44), ForeignKey("raw_nfce_page.chave"), nullable=False)
+    store_id = Column(Integer, ForeignKey("dim_store.store_id"), nullable=False)
+    # Who imported it; who paid is on the expense.
+    user_id = Column(Integer, ForeignKey("dim_user.user_id"), nullable=False)
+    expenditure_id = Column(Integer, ForeignKey("fact_expenditures.expenditure_id"), nullable=False)
+    purchased_at = Column(DateTime(timezone=True), nullable=False)
+    gross_total = Column(Numeric(10, 2), nullable=False)
+    discount = Column(Numeric(10, 2), nullable=False)
+    freight = Column(Numeric(10, 2), nullable=False)
+    amount_paid = Column(Numeric(10, 2), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("chave", name="uq_receipt_chave"),
+        UniqueConstraint("expenditure_id", name="uq_receipt_expenditure"),
+    )
+
+
+class FactReceiptItem(Base):
+    """One printed line of a receipt, with prices as printed."""
+    __tablename__ = "fact_receipt_item"
+
+    receipt_id = Column(Integer, ForeignKey("fact_receipt.receipt_id", ondelete="CASCADE"), primary_key=True)
+    line_no = Column(Integer, primary_key=True)
+    code = Column(String(30), nullable=False)
+    raw_description = Column(String(255), nullable=False)
+    quantity = Column(Numeric(10, 3), nullable=False)
+    unit = Column(String(10), nullable=False)
+    unit_price = Column(Numeric(12, 4), nullable=False)
+    line_total = Column(Numeric(10, 2), nullable=False)
