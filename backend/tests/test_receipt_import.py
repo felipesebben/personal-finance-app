@@ -287,3 +287,25 @@ def test_removing_the_expense_hides_the_receipt(client, household, sefaz):
     client.delete(f"/expenditures/{first['expenditure_id']}", headers=household["a"])
     assert client.get("/receipts/", headers=household["a"]).json() == []
     assert client.get(f"/receipts/{first['receipt_id']}", headers=household["a"]).status_code == 404
+
+def test_gate_every_fixture_twice_changes_nothing(client, household, sefaz):
+    """Phase 2's gate: importing again writes nothing, and every total matches."""
+    chaves = sorted(page.stem for page in FIXTURES.glob("*.html"))
+    saved = (models.RawNfcePage, models.DimStore, models.FactReceipt,
+             models.FactReceiptItem, models.FactExpenditure, models.FactExpenditureSplit)
+
+    for chave in chaves:
+        response = import_receipt(client, household, chave=chave, allow_duplicate=True)
+        assert response.status_code == 200, response.text
+    before = [count(model) for model in saved]
+
+    for chave in chaves:
+        assert import_receipt(client, household, chave=chave).json()["already_imported"] is True
+    assert [count(model) for model in saved] == before
+
+    with database.SessionLocal() as db:
+        receipts = db.query(models.FactReceipt).all()
+        assert len(receipts) == len(chaves)
+        for receipt in receipts:
+            expense = db.get(models.FactExpenditure, receipt.expenditure_id)
+            assert expense.price == receipt.amount_paid
