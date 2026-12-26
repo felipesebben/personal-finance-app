@@ -1,6 +1,6 @@
 <!--
   Settings, in order: Household (each account's share, you first, 0% = not
-  in the household), Categories, Monthly targets, Payment methods, Pets,
+  in the household), Categories, Monthly targets, Payment methods, Pets, Stores,
   Publish to Tableau and Delete my account. Lists are edited in place and
   saved together after a plan in sentences (lib/settings.ts).
 -->
@@ -20,6 +20,8 @@
   import Message from '../lib/ui/Message.svelte'
   import PageHeader from '../lib/ui/PageHeader.svelte'
   import EditableList from '../sections/settings/EditableList.svelte'
+  import StoreNames from '../sections/settings/StoreNames.svelte'
+  import type { Store } from '../lib/stores'
 
   interface User { user_id: number; email: string; full_name: string | null }
 
@@ -28,6 +30,7 @@
   let categories = $state<Row[]>([])
   let methods = $state<Row[]>([])
   let pets = $state<Row[]>([])
+  let stores = $state<Store[]>([])
   let targetSet = $state<TargetRow[]>([])
   let history = $state<AnalyticsPayload | null>(null)
   let loaded = $state(false)
@@ -40,7 +43,9 @@
       get<User[]>('users/'), get<HouseholdMember[]>('household_settings/'), get<Row[]>('categories/'),
       get<Row[]>('payment_methods/'), get<Row[]>('pets/'), get<TargetRow[]>('category_targets/'),
       get<AnalyticsPayload>(`analytics/shared?month=${lastMonth}&months=12`).catch(() => null),
-    ]).then(([u, h, c, m, p, t, a]) => {
+      get<Store[]>('stores/'),
+    ]).then(([u, h, c, m, p, t, a, s]) => {
+      stores = s
       users = u; household = h; categories = c; methods = m; pets = p; targetSet = t; history = a
       loaded = true
       loadError = ''
@@ -220,6 +225,12 @@
       <EditableList original={pets} table={PETS} endpoint="pets" columns={[
         { field: 'name', label: 'Name', kind: 'text' },
       ]} />
+    </Card>
+
+    <Card title="Stores">
+      <Lede headline="What you call the places your receipts come from."
+        body=" Receipts print the registered company name. Give a branch a name you recognise; leave it blank to keep the printed one." />
+      <StoreNames {stores} />
     </Card>
 
     <Card title="Publish to Tableau"

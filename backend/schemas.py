@@ -586,3 +586,19 @@ class ReceiptDetail(ReceiptSummary):
     discount: Decimal
     freight: Decimal
     items: List[ReceiptLine]
+
+
+class Store(BaseModel):
+    store_id: int
+    cnpj: str
+    name: str
+    friendly_name: str | None
+    address: str
+    city: str
+
+    model_config = {"from_attributes": True}
+
+
+class StoreRename(BaseModel):
+    # Blank or null goes back to the registered name.
+    friendly_name: str | None = Field(max_length=255)
