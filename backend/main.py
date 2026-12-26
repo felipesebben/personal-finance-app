@@ -183,6 +183,30 @@ def possible_duplicates(db: Session, user: models.DimUser, e: schemas.Expenditur
         or (f.user_id != payer_id and f.has_other_share and e.is_shared)
     ]
 
+def receipt_matches(db: Session, user: models.DimUser, issued_at: datetime, amount: Decimal) -> list:
+    """
+    Expenses a receipt may already be logged as: visible to the caller, on the
+    same São Paulo day, at the same price, with no receipt yet. Looser than
+    possible_duplicates() on purpose: a receipt is good evidence of one
+    purchase, however its category or payment method was typed, and the person
+    still chooses whether to link it.
+    """
+    fact = models.FactExpenditure
+    local_day = func.date(func.timezone("America/Sao_Paulo", fact.transaction_timestamp))
+    return (
+        db.query(fact)
+        .options(joinedload(fact.user), joinedload(fact.category), joinedload(fact.payment_method))
+        .filter(
+            visible_to(user),
+            local_day == issued_at.astimezone(SAO_PAULO).date(),
+            fact.price == amount,
+            ~exists().where(models.FactReceipt.expenditure_id == fact.expenditure_id),
+        )
+        .order_by(fact.transaction_timestamp)
+        .all()
+    )
+
+
 def duplicate_error(duplicates: list, user: models.DimUser) -> HTTPException:
     """The 409 listing the expenses a new one would probably duplicate."""
     return HTTPException(status_code=409, detail={
@@ -306,14 +330,7 @@ def import_receipt(
     if request.expenditure_id is not None:
         linked = linkable_expense(db, current_user, request.expenditure_id, nfce["amount_paid"])
     elif not request.allow_duplicate:
-        would_be = schemas.ExpenditureCreate(
-            transaction_timestamp=nfce["issued_at"],
-            price=nfce["amount_paid"],
-            category_id=request.category_id,
-            payment_method_id=request.payment_method_id,
-            is_shared=request.is_shared,
-        )
-        duplicates = possible_duplicates(db, current_user, would_be, current_user.user_id)
+        duplicates = receipt_matches(db, current_user, nfce["issued_at"], nfce["amount_paid"])
         if duplicates:
             raise duplicate_error(duplicates, current_user)
     
