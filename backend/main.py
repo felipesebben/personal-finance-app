@@ -183,6 +183,27 @@ def possible_duplicates(db: Session, user: models.DimUser, e: schemas.Expenditur
         or (f.user_id != payer_id and f.has_other_share and e.is_shared)
     ]
 
+def duplicate_error(duplicates: list, user: models.DimUser) -> HTTPException:
+    """The 409 listing the expenses a new one would probably duplicate."""
+    return HTTPException(status_code=409, detail={
+        "message": "This looks like an expense that's already logged.",
+        "duplicates": [
+            {
+                "expenditure_id": d.expenditure_id,
+                "logged_by": d.user.full_name,
+                "logged_by_me": d.user_id == user.user_id,
+                "transaction_timestamp": d.transaction_timestamp.isoformat(),
+                "price": str(d.price),
+                "category": f"{d.category.primary_category} › {d.category.sub_category}" if d.category else None,
+                "payment_method": (
+                    f"{d.payment_method.method_name}"
+                    + (f" · {d.payment_method.institution}" if d.payment_method.institution else "")
+                ) if d.payment_method else None,
+            }
+            for d in duplicates
+        ],
+    })
+
 
 @app.post("/expenditures/", response_model=schemas.ExpenditureCreate)
 def create_expenditure(
@@ -210,24 +231,7 @@ def create_expenditure(
     if not expenditure.allow_duplicate:
         duplicates = possible_duplicates(db, current_user, expenditure, payer_id)
         if duplicates:
-            raise HTTPException(status_code=409, detail={
-                "message": "This looks like an expense that's already logged.",
-                "duplicates": [
-                    {
-                        "expenditure_id": d.expenditure_id,
-                        "logged_by": d.user.full_name,
-                        "logged_by_me": d.user_id == current_user.user_id,
-                        "transaction_timestamp": d.transaction_timestamp.isoformat(),
-                        "price": str(d.price),
-                        "category": f"{d.category.primary_category} › {d.category.sub_category}" if d.category else None,
-                        "payment_method": (
-                            f"{d.payment_method.method_name}"
-                            + (f" · {d.payment_method.institution}" if d.payment_method.institution else "")
-                        ) if d.payment_method else None,
-                    }
-                    for d in duplicates
-                ],
-            })
+            raise duplicate_error(duplicates, current_user)
 
     # The request's is_shared means "split this by the household ratio";
     # the allocation rows written by add_expenditure are what make it shared.
@@ -254,6 +258,27 @@ def receipt_answer(receipt: models.FactReceipt, nfce: dict, **flags) -> dict:
         **flags,
     }
 
+
+def linkable_expense(db: Session, user: models.DimUser, expenditure_id: int,
+                     amount: Decimal) -> models.FactExpenditure:
+    """The typed-in expense a receipt may be linked to, or the reason it can't."""
+    expense = (
+        db.query(models.FactExpenditure)
+        .filter(models.FactExpenditure.expenditure_id == expenditure_id, visible_to(user))
+        .first()
+    )
+    if expense is None:
+        raise HTTPException(status_code=404, detail="Expense not found.")
+    if db.query(models.FactReceipt).filter(models.FactReceipt.expenditure_id == expenditure_id).first():
+        raise HTTPException(status_code=400, detail="That expense already has a receipt.")
+    if expense.price != amount:
+        raise HTTPException(status_code=400, detail=(
+            f"The receipt is R$ {amount}, but that expense is R$ {expense.price}. "
+            "Fix the expense first, then link it."
+        ))
+    return expense
+
+
 @app.post("/receipts/nfce", response_model=schemas.ReceiptImported)
 def import_receipt(
     request: schemas.ReceiptImport,
@@ -276,11 +301,27 @@ def import_receipt(
         return receipt_answer(
             existing, nfce, already_imported=True, expense_removed=expense.deleted_at is not None
         )
+
+    linked = None
+    if request.expenditure_id is not None:
+        linked = linkable_expense(db, current_user, request.expenditure_id, nfce["amount_paid"])
+    elif not request.allow_duplicate:
+        would_be = schemas.ExpenditureCreate(
+            transaction_timestamp=nfce["issued_at"],
+            price=nfce["amount_paid"],
+            category_id=request.category_id,
+            payment_method_id=request.payment_method_id,
+            is_shared=request.is_shared,
+        )
+        duplicates = possible_duplicates(db, current_user, would_be, current_user.user_id)
+        if duplicates:
+            raise duplicate_error(duplicates, current_user)
     
     with split_errors(db):
         receipt = save_receipt(
             db, current_user.user_id, url, html, nfce,
             request.category_id, request.payment_method_id, request.is_shared,
+            expenditure=linked,
         )
     db.commit()
 

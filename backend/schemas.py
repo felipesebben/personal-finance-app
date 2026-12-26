@@ -548,6 +548,10 @@ class ReceiptImport(BaseModel):
     category_id: int
     payment_method_id: int
     is_shared: bool = True
+    # Link to an expense already typed in, instead of creating one.
+    expenditure_id: int | None = None
+    # Create a new expense even though one like it is logged.
+    allow_duplicate: bool = False
 
 
 class ReceiptImported(BaseModel):

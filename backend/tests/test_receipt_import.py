@@ -8,7 +8,7 @@ import pytest
 
 import database
 import models
-from conftest import signup_and_login, splits_for
+from conftest import expenditure_payload, signup_and_login, splits_for
 from receipts.nfce import get_nfce_fetcher
 
 # Two receipts from the same Zaffari branch: one with a discount, one without.
@@ -157,3 +157,83 @@ def test_a_removed_expense_stays_removed(client, household, sefaz):
     assert second["expense_removed"] is True
     assert client.get("/expenditures", headers=household["a"]).json() == []
     assert_saved_once()
+
+
+def type_in(client, household, headers=None, price="375.43", **changes):
+    """Logs the purchase by hand, on the receipt's day, and returns its id."""
+    headers = headers or household["a"]
+    body = expenditure_payload(
+        household, price=price, transaction_timestamp="2026-11-20T09:00:00-03:00", **changes)
+    response = client.post("/expenditures/", headers=headers, json=body)
+    assert response.status_code == 200, response.text
+    return max(e["expenditure_id"] for e in client.get("/expenditures/", headers=headers).json())
+
+
+def test_a_purchase_typed_by_hand_is_caught(client, household, sefaz):
+    typed = type_in(client, household)
+    response = import_receipt(client, household)
+    assert response.status_code == 409, response.text
+    [match] = response.json()["detail"]["duplicates"]
+    assert match["expenditure_id"] == typed
+    assert count(models.FactReceipt) == 0
+    assert count(models.RawNfcePage) == 0
+    assert count(models.FactExpenditure) == 1
+
+
+def test_your_own_entry_with_another_payment_method_is_not_a_match(client, household, sefaz):
+    cash = client.post(
+        "/payment_methods/", headers=household["a"], json={"method_name": "Cash"}
+    ).json()["payment_method_id"]
+    type_in(client, household, payment_method_id=cash)
+    assert import_receipt(client, household).status_code == 200
+    assert count(models.FactExpenditure) == 2
+
+
+def test_your_partners_shared_entry_is_caught(client, household, sefaz):
+    typed = type_in(client, household, headers=household["b"])
+    response = import_receipt(client, household)
+    assert response.status_code == 409, response.text
+    [match] = response.json()["detail"]["duplicates"]
+    assert match["expenditure_id"] == typed
+    assert match["logged_by_me"] is False
+
+
+def test_a_receipt_can_be_linked_to_the_typed_expense(client, household, sefaz):
+    typed = type_in(client, household, is_shared=False)
+    response = import_receipt(client, household, expenditure_id=typed)
+    assert response.status_code == 200, response.text
+    assert response.json()["expenditure_id"] == typed
+    assert count(models.FactExpenditure) == 1
+    assert count(models.FactReceiptItem) == 22
+    assert len(splits_for(typed)) == 1 # Stays personal, as typed
+
+
+def test_it_can_be_imported_as_a_second_purchase(client, household, sefaz):
+    typed = type_in(client, household)
+    response = import_receipt(client, household, allow_duplicate=True)
+    assert response.status_code == 200, response.text
+    assert response.json()["expenditure_id"] != typed
+    assert count(models.FactExpenditure) == 2
+
+
+def test_linking_needs_the_same_amount(client, household, sefaz):
+    typed = type_in(client, household, price="300.00")
+    response = import_receipt(client, household, expenditure_id=typed)
+    assert response.status_code == 400, response.text
+    assert count(models.FactReceipt) == 0
+
+
+def test_an_expense_you_cannot_see_cannot_be_linked(client, household, sefaz):
+    _, carol = signup_and_login(client, "carol")
+    hers = type_in(client, household, headers=carol, is_shared=False)
+    assert import_receipt(client, household, expenditure_id=hers).status_code == 404
+    assert count(models.FactReceipt) == 0
+
+
+def test_an_expense_takes_one_receipt_only(client, household, sefaz):
+    first = import_receipt(client, household).json()
+    response = import_receipt(
+        client, household, chave=OTHER_CHAVE, expenditure_id=first["expenditure_id"])
+    assert response.status_code == 400, response.text
+    assert "already has a receipt" in response.json()["detail"]
+    assert count(models.FactReceipt) == 1

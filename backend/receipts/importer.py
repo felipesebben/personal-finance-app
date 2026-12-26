@@ -26,19 +26,21 @@ def find_or_add_store(db: Session, nfce: dict) -> models.DimStore:
 
 
 def save_receipt(db: Session, user_id: int, url: str, html: str, nfce: dict,
-                 category_id: int, payment_method_id: int, shared: bool) -> models.FactReceipt:
+                 category_id: int, payment_method_id: int, shared: bool,
+                 expenditure: models.FactExpenditure | None = None) -> models.FactReceipt:
     db.add(models.RawNfcePage(
         chave=nfce["chave"], url=url, html=html, parser_version=PARSER_VERSION
     ))
     db.flush() # The receipt points at this page, so it has to exist first
     store = find_or_add_store(db, nfce)
-    expenditure = add_expenditure(db, user_id, {
-        "transaction_timestamp": nfce["issued_at"],
-        "price": nfce["amount_paid"],
-        "category_id": category_id,
-        "payment_method_id": payment_method_id,
-        "created_at": datetime.now(timezone.utc),
-    }, shared=shared)
+    if expenditure is None:
+        expenditure = add_expenditure(db, user_id, {
+            "transaction_timestamp": nfce["issued_at"],
+            "price": nfce["amount_paid"],
+            "category_id": category_id,
+            "payment_method_id": payment_method_id,
+            "created_at": datetime.now(timezone.utc),
+        }, shared=shared)
 
     receipt = models.FactReceipt(
         chave=nfce["chave"],
