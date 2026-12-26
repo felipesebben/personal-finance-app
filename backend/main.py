@@ -243,6 +243,17 @@ def create_expenditure(
 
     return db_expenditure
 
+
+def receipt_answer(receipt: models.FactReceipt, nfce: dict, **flags) -> dict:
+    return {
+        "receipt_id": receipt.receipt_id,
+        "expenditure_id": receipt.expenditure_id,
+        "store_name": nfce["store_name"],
+        "amount_paid": nfce["amount_paid"],
+        "item_count": nfce["item_count"],
+        **flags,
+    }
+
 @app.post("/receipts/nfce", response_model=schemas.ReceiptImported)
 def import_receipt(
     request: schemas.ReceiptImport,
@@ -259,6 +270,13 @@ def import_receipt(
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
 
+    existing = db.query(models.FactReceipt).filter(models.FactReceipt.chave == nfce["chave"]).first()
+    if existing:
+        expense = db.get(models.FactExpenditure, existing.expenditure_id)
+        return receipt_answer(
+            existing, nfce, already_imported=True, expense_removed=expense.deleted_at is not None
+        )
+    
     with split_errors(db):
         receipt = save_receipt(
             db, current_user.user_id, url, html, nfce,
@@ -266,13 +284,7 @@ def import_receipt(
         )
     db.commit()
 
-    return {
-        "receipt_id": receipt.receipt_id,
-        "expenditure_id": receipt.expenditure_id,
-        "store_name": nfce["store_name"],
-        "amount_paid": nfce["amount_paid"],
-        "item_count": nfce["item_count"],
-    }
+    return receipt_answer(receipt, nfce)
 
 
 @app.post("/users/", response_model=schemas.User)

@@ -556,3 +556,5 @@ class ReceiptImported(BaseModel):
     store_name: str
     amount_paid: Decimal
     item_count: int
+    already_imported: bool = False
+    expense_removed: bool = False

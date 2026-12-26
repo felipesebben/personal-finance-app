@@ -126,4 +126,34 @@ def test_a_failed_split_saves_nothing(client, household, sefaz):
     assert import_receipt(client, household, headers=carol).status_code == 400
     assert_nothing_saved()
 
-    
+
+def assert_saved_once():
+    for model in (models.RawNfcePage, models.DimStore, models.FactReceipt, models.FactExpenditure):
+        assert count(model) == 1, model.__tablename__
+    assert count(models.FactReceiptItem) == 22
+
+
+def test_importing_twice_changes_nothing(client, household, sefaz):
+    first = import_receipt(client, household).json()
+    second = import_receipt(client, household)
+    assert second.status_code == 200, second.text
+    assert first["already_imported"] is False
+    assert second.json() == {**first, "already_imported": True}
+    assert_saved_once()
+
+
+def test_the_partner_importing_it_changes_nothing(client, household, sefaz):
+    first = import_receipt(client, household).json()
+    second = import_receipt(client, household, headers=household["b"])
+    assert second.status_code == 200, second.text
+    assert second.json()["expenditure_id"] == first["expenditure_id"]
+    assert_saved_once()
+
+
+def test_a_removed_expense_stays_removed(client, household, sefaz):
+    first = import_receipt(client, household).json()
+    client.delete(f"/expenditures/{first["expenditure_id"]}", headers=household["a"])
+    second = import_receipt(client, household).json()
+    assert second["expense_removed"] is True
+    assert client.get("/expenditures", headers=household["a"]).json() == []
+    assert_saved_once()
