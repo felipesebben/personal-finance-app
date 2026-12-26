@@ -180,13 +180,30 @@ def test_a_purchase_typed_by_hand_is_caught(client, household, sefaz):
     assert count(models.FactExpenditure) == 1
 
 
-def test_your_own_entry_with_another_payment_method_is_not_a_match(client, household, sefaz):
+def test_your_entry_is_caught_however_it_was_typed(client, household, sefaz):
     cash = client.post(
         "/payment_methods/", headers=household["a"], json={"method_name": "Cash"}
     ).json()["payment_method_id"]
-    type_in(client, household, payment_method_id=cash)
+    dining = client.post("/categories/", headers=household["a"], json={
+        "primary_category": "Food", "sub_category": "Eating Out",
+    }).json()["category_id"]
+    typed = type_in(client, household, payment_method_id=cash, category_id=dining,
+                    is_treat=True)
+    response = import_receipt(client, household)
+    assert response.status_code == 409, response.text
+    [match] = response.json()["detail"]["duplicates"]
+    assert match["expenditure_id"] == typed
+
+
+def test_an_expense_that_has_a_receipt_is_not_offered(client, household, sefaz):
+    other = import_receipt(client, household, chave=OTHER_CHAVE).json()
+    # Make the first receipt's expense look like this one: same day and price.
+    with database.SessionLocal() as db:
+        expense = db.get(models.FactExpenditure, other["expenditure_id"])
+        expense.price = Decimal("375.43")
+        expense.transaction_timestamp = datetime(2026, 11, 20, 9, tzinfo=ZoneInfo("America/Sao_Paulo"))
+        db.commit()
     assert import_receipt(client, household).status_code == 200
-    assert count(models.FactExpenditure) == 2
 
 
 def test_your_partners_shared_entry_is_caught(client, household, sefaz):
