@@ -328,6 +328,71 @@ def import_receipt(
     return receipt_answer(receipt, nfce)
 
 
+def visible_receipts(db: Session, user: models.DimUser):
+    """(receipt, store, number of lines) for every receipt whose expense the user can see."""
+    return (
+        db.query(models.FactReceipt, models.DimStore, func.count(models.FactReceiptItem.line_no))
+        .join(models.DimStore, models.DimStore.store_id == models.FactReceipt.store_id)
+        .join(models.FactExpenditure,
+              models.FactExpenditure.expenditure_id == models.FactReceipt.expenditure_id)
+        .join(models.FactReceiptItem,
+              models.FactReceiptItem.receipt_id == models.FactReceipt.receipt_id)
+        .filter(visible_to(user))
+        .group_by(models.FactReceipt.receipt_id, models.DimStore.store_id)
+    )
+
+
+def receipt_summary(receipt: models.FactReceipt, store: models.DimStore, item_count: int) -> dict:
+    return {
+        "receipt_id": receipt.receipt_id,
+        "store_name": store.friendly_name or store.name,
+        "purchased_at": receipt.purchased_at,
+        "amount_paid": receipt.amount_paid,
+        "item_count": item_count,
+    }
+
+
+@app.get("/receipts/", response_model=List[schemas.ReceiptSummary])
+def list_receipts(
+    db: Session = Depends(get_db),
+    current_user: models.DimUser = Depends(get_current_user)):
+    rows = visible_receipts(db, current_user).order_by(models.FactReceipt.purchased_at.desc()).all()
+    return [receipt_summary(*row) for row in rows]
+
+
+@app.get("/receipts/{receipt_id}", response_model=schemas.ReceiptDetail)
+def read_receipt(
+    receipt_id: int,
+    db: Session = Depends(get_db),
+    current_user: models.DimUser = Depends(get_current_user)):
+    row = visible_receipts(db, current_user).filter(models.FactReceipt.receipt_id == receipt_id).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Receipt not found")
+    receipt = row[0]
+    lines = (
+        db.query(models.FactReceiptItem)
+        .filter(models.FactReceiptItem.receipt_id == receipt_id)
+        .order_by(models.FactReceiptItem.line_no)
+        .all()
+    )
+    return {
+        **receipt_summary(*row),
+        "gross_total": receipt.gross_total,
+        "discount": receipt.discount,
+        "freight": receipt.freight,
+        "items": [
+            {
+                "line_no": line.line_no,
+                "description": line.raw_description,
+                "quantity": line.quantity,
+                "unit": line.unit,
+                "unit_price": line.unit_price,
+                "line_total": line.line_total,
+            }
+            for line in lines
+        ],
+    }
+
 @app.post("/users/", response_model=schemas.User)
 def create_user(user: schemas.UserCreate, db: Session = Depends(get_db)):
     # Public route: on a LAN install anyone who can reach the app could sign

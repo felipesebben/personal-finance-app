@@ -1,10 +1,11 @@
 <!--
-  Add expense: one purchase at a time. The form itself is
-  sections/EntryForm.svelte (shared with Entries, which edits what's logged here).
+  Add expense: one purchase at a time, typed by hand (sections/EntryForm.svelte,
+  shared with Entries, which edits what's logged here) or read from a grocery
+  receipt (sections/ImportReceipt.svelte).
 -->
 <script lang="ts">
   import { get, session } from '../lib/session.svelte'
-  import { href } from '../lib/router.svelte'
+  import { href, route } from '../lib/router.svelte'
   import { myUserId, type HouseholdMember } from '../lib/household'
   import { recentTemplates, type Expense } from '../lib/entries'
   import { backfillLines } from '../lib/entryChecks'
@@ -13,7 +14,9 @@
   import Card from '../lib/ui/Card.svelte'
   import Message from '../lib/ui/Message.svelte'
   import Loading from '../lib/ui/Loading.svelte'
+  import Tabs from '../lib/ui/Tabs.svelte'
   import EntryForm from '../sections/EntryForm.svelte'
+  import ImportReceipt from '../sections/ImportReceipt.svelte'
 
   let expenses = $state<Expense[]>([])
   let household = $state<HouseholdMember[]>([])
@@ -42,9 +45,16 @@
 
 <PageHeader title="Add expense" purpose="Record one purchase. See how it's going on Our expenses and My expenses." />
 
+<Tabs tabs={[{ id: 'hand', label: 'By hand' }, { id: 'receipt', label: 'From a receipt' }]} />
+
 <div class="stack">
+  {#if route.tab === 'receipt'}
+  <Lede headline="Import a grocery receipt."
+    body=" One expense for what was paid, with every item kept from the receipt." />
+  {:else}
   <Lede headline="Record one purchase."
     body={` Shared expenses are split between you by the household ratio${ratio ? ` (${ratio})` : ''}; personal ones stay private to you.`} />
+  {/if}
 
   {#if error}
     <Message tone="error">{error}</Message>
@@ -52,6 +62,8 @@
     <Loading />
   {:else if !ready}
     <Message tone="warn">Add at least one category and one payment method on the <a href={href('settings')}>Settings</a> page first.</Message>
+  {:else if route.tab === 'receipt'}
+    <ImportReceipt />
   {:else}
     <Card>
       {#key formKey}

@@ -562,3 +562,27 @@ class ReceiptImported(BaseModel):
     item_count: int
     already_imported: bool = False
     expense_removed: bool = False
+
+
+class ReceiptLine(BaseModel):
+    line_no: int
+    description: str
+    quantity: Decimal
+    unit: str
+    unit_price: Decimal
+    line_total: Decimal
+
+
+class ReceiptSummary(BaseModel):
+    receipt_id: int
+    store_name: str
+    purchased_at: datetime
+    amount_paid: Decimal
+    item_count: int
+
+
+class ReceiptDetail(ReceiptSummary):
+    gross_total: Decimal
+    discount: Decimal
+    freight: Decimal
+    items: List[ReceiptLine]

@@ -237,3 +237,36 @@ def test_an_expense_takes_one_receipt_only(client, household, sefaz):
     assert response.status_code == 400, response.text
     assert "already has a receipt" in response.json()["detail"]
     assert count(models.FactReceipt) == 1
+
+
+def test_a_receipt_is_read_back_with_its_lines(client, household, sefaz):
+    receipt_id = import_receipt(client, household).json()["receipt_id"]
+    response = client.get(f"/receipts/{receipt_id}", headers=household["a"])
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["amount_paid"], body["discount"]) == ("375.43", "20.00")
+    assert body["item_count"] == len(body["items"]) == 22
+    assert body["items"][0]["line_no"] == 1
+    assert body["items"][0]["description"] == "ESP GARIBALDI P.NOIR B.RSE 750ML"
+
+def test_receipts_are_listed_newest_first(client, household, sefaz):
+    import_receipt(client, household)
+    import_receipt(client, household, chave=OTHER_CHAVE)
+    receipts = client.get("/receipts/", headers=household["b"]).json()
+    dates = [r["purchased_at"] for r in receipts]
+    assert len(dates) == 2
+    assert dates == sorted(dates, reverse=True)
+
+
+def test_an_outsider_sees_no_receipts(client, household, sefaz):
+    receipt_id = import_receipt(client, household).json()["receipt_id"]
+    _, carol = signup_and_login(client, "carol")
+    assert client.get("/receipts/", headers=carol).json() == []
+    assert client.get(f"/receipts/{receipt_id}", headers=carol).status_code == 404
+
+
+def test_removing_the_expense_hides_the_receipt(client, household, sefaz):
+    first = import_receipt(client, household).json()
+    client.delete(f"/expenditures/{first['expenditure_id']}", headers=household["a"])
+    assert client.get("/receipts/", headers=household["a"]).json() == []
+    assert client.get(f"/receipts/{first['receipt_id']}", headers=household["a"]).status_code == 404
