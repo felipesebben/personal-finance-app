@@ -410,6 +410,23 @@ def read_receipt(
         ],
     }
 
+@app.get("/stores/", response_model=List[schemas.Store], dependencies=[Depends(get_current_user)])
+def list_stores(db: Session = Depends(get_db)):
+    return db.query(models.DimStore).order_by(models.DimStore.name, models.DimStore.address).all()
+
+
+@app.patch("/stores/{store_id}", response_model=schemas.Store, dependencies=[Depends(get_current_user)])
+def rename_store(store_id: int, change: schemas.StoreRename, db: Session = Depends(get_db)):
+    """Sets what we call a store. Its registered name stays as printed."""
+    store = db.get(models.DimStore, store_id)
+    if store is None:
+        raise HTTPException(status_code=404, detail="Store not found.")
+    store.friendly_name = (change.friendly_name or "").strip() or None
+    db.commit()
+    db.refresh(store)
+    return store
+
+
 @app.post("/users/", response_model=schemas.User)
 def create_user(user: schemas.UserCreate, db: Session = Depends(get_db)):
     # Public route: on a LAN install anyone who can reach the app could sign

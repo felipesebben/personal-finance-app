@@ -49,6 +49,8 @@ PROTECTED_ROUTES = [
     ("post", "/receipts/nfce"),
     ("get", "/receipts/"),
     ("get", "/receipts/1"),
+    ("get", "/stores/"),
+    ("patch", "/stores/1"),
 
 ]
 
