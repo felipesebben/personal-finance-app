@@ -541,3 +541,18 @@ class PasswordResetConfirm(BaseModel):
 
 class Message(BaseModel):
     detail: str
+
+
+class ReceiptImport(BaseModel):
+    url: str
+    category_id: int
+    payment_method_id: int
+    is_shared: bool = True
+
+
+class ReceiptImported(BaseModel):
+    receipt_id: int
+    expenditure_id: int
+    store_name: str
+    amount_paid: Decimal
+    item_count: int

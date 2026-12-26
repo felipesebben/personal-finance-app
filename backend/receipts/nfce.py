@@ -244,3 +244,8 @@ def parse_items(soup) -> list[dict]:
     if not items:
         raise ValueError("No items on this page: has the layout changed?")
     return items
+
+
+def get_nfce_fetcher():
+    """The function that downloads a page, as a dependency so tests can replace it."""
+    return fetch_nfce

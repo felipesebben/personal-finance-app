@@ -12,12 +12,14 @@ from decimal import Decimal
 from split_logic import settle
 import joint_logic
 from ledger import HouseholdNotConfigured, InvalidSplit, PayerNotInHousehold, add_expenditure, replace_splits
+from receipts.importer import save_receipt
+from receipts.nfce import get_nfce_fetcher, mask_consumer, parse_nfce
 
 from config import settings
 from auth import verify_password, create_access_token, get_password_hash, hash_reset_token, new_reset_token, SECRET_KEY, ALGORITHM, ACCESS_TOKEN_EXPIRE_MINUTES
 from email_sender import EmailSender, get_email_sender, send_quietly
 
-
+import httpx
 from pydantic import BaseModel
 import models
 import schemas
@@ -240,6 +242,37 @@ def create_expenditure(
     db.refresh(db_expenditure)
 
     return db_expenditure
+
+@app.post("/receipts/nfce", response_model=schemas.ReceiptImported)
+def import_receipt(
+    request: schemas.ReceiptImport,
+    db: Session = Depends(get_db),
+    current_user: models.DimUser = Depends(get_current_user),
+    fetch=Depends(get_nfce_fetcher)):
+    """Reads a receipt from its SEFAZ link and logs it as an expense, in one transaction."""
+    url = request.url.strip()
+    try:
+        html = mask_consumer(fetch(url)) # Masked before anything can store it
+        nfce = parse_nfce(html)
+    except httpx.HTTPError:
+        raise HTTPException(status_code=502, detail="Couldn't reach SEFAZ. Try again in a moment.")
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+    with split_errors(db):
+        receipt = save_receipt(
+            db, current_user.user_id, url, html, nfce,
+            request.category_id, request.payment_method_id, request.is_shared,
+        )
+    db.commit()
+
+    return {
+        "receipt_id": receipt.receipt_id,
+        "expenditure_id": receipt.expenditure_id,
+        "store_name": nfce["store_name"],
+        "amount_paid": nfce["amount_paid"],
+        "item_count": nfce["item_count"],
+    }
 
 
 @app.post("/users/", response_model=schemas.User)
