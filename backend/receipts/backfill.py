@@ -1,7 +1,7 @@
 """Measures the receipt lines already saved. Run again when the rules improve."""
 import database
 import models
-from receipts.normalize import measure_item
+from receipts.normalize import measure_item, tidy_city
 from receipts.importer import ensure_alias
 
 def measure_items(db) -> int:
@@ -28,9 +28,21 @@ def add_missing_aliases(db) -> int:
     return sum(ensure_alias(db, cnpj[:8], code, description) for cnpj, code, description in lines)
 
 
+def tidy_stores(db) -> int:
+    """Rewrites each store's city with tidy_city; returns how many changed."""
+    changed = 0
+    for store in db.query(models.DimStore):
+        city = tidy_city(store.city)
+        if store.city != city:
+            store.city = city
+            changed += 1
+    return changed
+
+
 if __name__ == "__main__":
     with database.SessionLocal() as db:
         count = measure_items(db)
         added = add_missing_aliases(db)
+        stores = tidy_stores(db)
         db.commit()
-    print(f"Measured {count} lines, added {added} aliases.")
+    print(f"Measured {count} lines, added {added} aliases, tidied {stores} stores.")
