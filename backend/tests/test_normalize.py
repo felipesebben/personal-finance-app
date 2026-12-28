@@ -1,10 +1,11 @@
 import re
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
 
 from receipts.nfce import parse_nfce
-from receipts.normalize import normalize_text
+from receipts.normalize import normalize_text, parse_size
 
 FIXTURES = Path(__file__).parent / "fixtures" / "nfce"
 
@@ -55,3 +56,39 @@ def test_every_saved_line():
         text = normalize_text(printed)
         assert normalize_text(text) == text, printed  # running it twice changes nothing
         assert not re.search(r"[A-Z]\d|\d[A-Z]", text), printed
+
+
+@pytest.mark.parametrize("printed, size, unit", [
+    # One measure, always in KG, L or M
+    ("ARROZ CAPELLINI BCO T1 1KG", "1", "KG"),
+    ("ACTIVIA CAFE LINH/MGO&BAN 170G", "0.170", "KG"),
+    ("AG MINERAL NATURALE S/GAS 1,5L", "1.5", "L"),
+    ("COCA-COLA ORIGINAL 600ML", "0.600", "L"),
+    ("FITA CREPE 3M 50M", "50", "M"),  # the last one: 3M is the brand
+    ("ALGA MAR SAKURA 10F/27G", "0.027", "KG"),
+    ("CAM S.LUZIA COZ G 61/70 500G", "0.500", "KG"),
+    # Several of the same thing: the total
+    ("P H DOBLE CHA BCO TRIPL 12X20M", "240", "M"),
+    # "C/n" says how many come in the pack, even beside another measure
+    ("GUARD MILI 21X22 C/50", "50", "UN"),
+    ("SACO LIXO UTILO 50L C/30", "30", "UN"),  # 50 L is what one bag holds
+    ("OVO CAIP GRANDE NUTRIOVOS C/12", "12", "UN"),
+    # "L4P3" is "take 4, pay 3"
+    ("ESP SCOTCH-BRITE MULTIUSO L4P3", "4", "UN"),
+    ("ANTS B ORAL-B MENTA L500P300ML", "0.500", "L"),  # take 500 ml, pay 300
+    ("CJ POTE SANREMO 170/7 1,8L L4P3", "1.8", "L"),  # a measure beats the promo
+])
+def test_parse_size(printed, size, unit):
+    assert parse_size(normalize_text(printed)) == (Decimal(size), unit)
+
+
+@pytest.mark.parametrize("printed", [
+    "BANANA CATURRA GRANEL",  # sold by weight: the receipt's quantity is the size
+    "PAO CACETINHO",
+    "AG SANITARIA QBOA",
+    "MANJERICAO ECO FLORES V11",
+    "P TOALHA MILI 3X200F",  # sheets: we don't compare by sheet
+    "LIMP COZ C/GAS",
+])
+def test_parse_size_finds_nothing(printed):
+    assert parse_size(normalize_text(printed)) is None
