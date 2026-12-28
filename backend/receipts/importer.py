@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 import models
 from ledger import add_expenditure
+from receipts.normalize import measure_item, tidy_city
 
 # Raise this when the parser changes, to know which saved pages to read again.
 PARSER_VERSION = "1"
@@ -17,12 +18,24 @@ def find_or_add_store(db: Session, nfce: dict) -> models.DimStore:
             cnpj=nfce["cnpj"],
             name=nfce["store_name"],
             address=nfce["address"],
-            city=nfce["city"],
+            city=tidy_city(nfce["city"]),
             state=nfce["state"]
         )
         db.add(store)
         db.flush()
     return store
+
+
+def ensure_alias(db: Session, chain_cnpj: str, code: str, raw_description: str) -> bool:
+    """Makes sure this printed product has an alias row; True if it was new."""
+    key = (chain_cnpj, code, raw_description)
+    if db.get(models.MapProductAlias, key) is not None:
+        return False
+    db.add(models.MapProductAlias(
+        chain_cnpj=chain_cnpj, code=code, raw_description=raw_description
+    ))
+    db.flush()
+    return True
 
 
 def save_receipt(db: Session, user_id: int, url: str, html: str, nfce: dict,
@@ -57,6 +70,7 @@ def save_receipt(db: Session, user_id: int, url: str, html: str, nfce: dict,
     db.flush() # Assigns receipt_id for the lines
 
     for item in nfce["items"]:
+        ensure_alias(db, store.cnpj[:8], item["code"], item["description"])
         db.add(models.FactReceiptItem(
             receipt_id=receipt.receipt_id,
             line_no=item["line_no"],
@@ -66,5 +80,6 @@ def save_receipt(db: Session, user_id: int, url: str, html: str, nfce: dict,
             unit=item["unit"],
             unit_price=item["unit_price"],
             line_total=item["line_total"],
+            **measure_item(item["description"], item["unit"], item["unit_price"]),
         ))
     return receipt

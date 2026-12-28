@@ -309,3 +309,137 @@ def test_gate_every_fixture_twice_changes_nothing(client, household, sefaz):
         for receipt in receipts:
             expense = db.get(models.FactExpenditure, receipt.expenditure_id)
             assert expense.price == receipt.amount_paid
+
+
+def test_each_line_is_measured(client, household, sefaz):
+    receipt_id = import_receipt(client, household).json()["receipt_id"]
+    with database.SessionLocal() as db:
+        first = db.get(models.FactReceiptItem, (receipt_id, 1))
+        assert first.normalized_description == "ESP GARIBALDI P.NOIR B.RSE 750 ML"
+        assert (first.size, first.size_unit) == (Decimal("0.750"), "L")
+        assert first.price_per_unit == (first.unit_price / Decimal("0.750")).quantize(Decimal("0.0001"))
+
+        items = db.query(models.FactReceiptItem).all()
+        assert all(item.price_per_unit is not None for item in items)
+        weighed = [item for item in items if item.unit == "KG"]
+        assert weighed
+        for item in weighed:
+            assert (item.size, item.size_unit, item.price_per_unit) == (1, "KG", item.unit_price)
+
+
+def test_lines_imported_earlier_are_measured_once(client, household, sefaz):
+    from receipts.backfill import measure_items
+
+    import_receipt(client, household)
+    measured = ("normalized_description", "size", "size_unit", "price_per_unit")
+    with database.SessionLocal() as db:
+        db.query(models.FactReceiptItem).update({name: None for name in measured})
+        db.commit()
+
+        assert measure_items(db) == 22
+        db.commit()
+        assert measure_items(db) == 0  # nothing left to change
+
+        first = db.query(models.FactReceiptItem).filter_by(line_no=1).one()
+        assert (first.size, first.size_unit) == (Decimal("0.750"), "L")
+
+
+def alias_keys():
+    with database.SessionLocal() as db:
+        return {(a.chain_cnpj, a.code, a.raw_description) for a in db.query(models.MapProductAlias)}
+
+
+def line_keys():
+    """(chain, code, description) of every saved line: what each alias should be."""
+    with database.SessionLocal() as db:
+        rows = (db.query(models.DimStore.cnpj, models.FactReceiptItem.code,
+                         models.FactReceiptItem.raw_description)
+                .select_from(models.FactReceiptItem)
+                .join(models.FactReceipt,
+                      models.FactReceipt.receipt_id == models.FactReceiptItem.receipt_id)
+                .join(models.DimStore, models.DimStore.store_id == models.FactReceipt.store_id))
+        return {(cnpj[:8], code, description) for cnpj, code, description in rows}
+
+
+def test_an_import_adds_an_alias_for_each_new_product(client, household, sefaz):
+    import_receipt(client, household)
+    assert alias_keys() == line_keys()
+
+    import_receipt(client, household, chave=OTHER_CHAVE)  # same chain
+    assert alias_keys() == line_keys()
+    with database.SessionLocal() as db:
+        assert all(alias.product_id is None for alias in db.query(models.MapProductAlias))
+
+
+def test_an_alias_is_added_once_and_keeps_its_product(client, household):
+    from receipts.importer import ensure_alias
+
+    with database.SessionLocal() as db:
+        assert ensure_alias(db, "93015006", "1", "PAO CACETINHO") is True
+        assert ensure_alias(db, "93015006", "1", "PAO CACETINHO") is False  # same receipt, twice
+        product = models.DimProduct(name="Pao frances")
+        db.add(product)
+        db.flush()
+        alias = db.get(models.MapProductAlias, ("93015006", "1", "PAO CACETINHO"))
+        alias.product_id = product.product_id
+        db.commit()
+
+        assert ensure_alias(db, "93015006", "1", "PAO CACETINHO") is False
+        assert alias.product_id == product.product_id
+
+
+def test_lines_imported_earlier_get_their_alias(client, household, sefaz):
+    from receipts.backfill import add_missing_aliases
+
+    import_receipt(client, household)
+    with database.SessionLocal() as db:
+        db.query(models.MapProductAlias).delete()
+        db.commit()
+
+        assert add_missing_aliases(db) == len(line_keys())
+        db.commit()
+        assert add_missing_aliases(db) == 0
+    assert alias_keys() == line_keys()
+
+
+def test_stores_get_their_city_written_one_way(client, household, sefaz):
+    from receipts.backfill import tidy_stores
+
+    import_receipt(client, household)
+    with database.SessionLocal() as db:
+        store = db.query(models.DimStore).one()
+        assert store.city == "Porto Alegre"  # the page prints it in capitals
+
+        store.city = "PORTO ALEGRE"  # as saved before this rule
+        db.commit()
+        assert tidy_stores(db) == 1
+        db.commit()
+        assert tidy_stores(db) == 0
+        assert store.city == "Porto Alegre"
+
+
+def test_the_review_list_shows_each_description_once_failures_first(client, household, sefaz):
+    from receipts.review import review_rows
+
+    import_receipt(client, household)
+    import_receipt(client, household, chave=OTHER_CHAVE)  # same branch
+    with database.SessionLocal() as db:
+        db.query(models.DimStore).one().friendly_name = "Zaffari Bom Fim"
+        db.commit()
+        rows = review_rows(db)
+
+    assert len(rows) == len(line_keys())
+    assert {row["store"] for row in rows} == {"Zaffari Bom Fim"}
+    without_size = [row["has_size"] for row in rows].count(False)
+    assert without_size > 0
+    assert not any(row["has_size"] for row in rows[:without_size])
+
+
+def test_the_review_list_prints(client, household, sefaz, capsys):
+    from receipts import review
+
+    import_receipt(client, household)
+    review.main()
+    printed = capsys.readouterr().out
+    assert "ESP GARIBALDI P.NOIR B.RSE 750ML" in printed
+    assert "without a size" in printed
