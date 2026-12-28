@@ -40,8 +40,12 @@ def parse_size(text: str) -> tuple[Decimal, str] | None:
     promo = PROMO.search(text)
     if promo and promo[2]:
         return to_size(promo[1], promo[2])
-    if measures := list(MEASURE.finditer(text)):
+    # Take the promo out first, or "663/7 L 4 P 3" reads as 7 L.
+    rest = PROMO.sub(" ", text)
+    if measures := list(MEASURE.finditer(rest)):
         times, number, unit = measures[-1].groups()
+        if unit == "M" and promo and not times: # a roll's length x how many rolls
+            times = promo[1]
         return to_size(number, unit, times)
     if promo:
         return to_size(promo[1], "UN")

@@ -77,6 +77,10 @@ def test_every_saved_line():
     ("ESP SCOTCH-BRITE MULTIUSO L4P3", "4", "UN"),
     ("ANTS B ORAL-B MENTA L500P300ML", "0.500", "L"),  # take 500 ml, pay 300
     ("CJ POTE SANREMO 170/7 1,8L L4P3", "1.8", "L"),  # a measure beats the promo
+    # The promo's "L" is not litres: here "7 L4P3" is a model number, then the promo
+    ("BALDE PLASTICO 663/7 L4P3", "4", "UN"),
+    # A roll's length times the rolls the promo says you take
+    ("PH FOLHA DUPLA 30M L12P11", "360", "M"),
 ])
 def test_parse_size(printed, size, unit):
     assert parse_size(normalize_text(printed)) == (Decimal(size), unit)
