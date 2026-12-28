@@ -342,3 +342,61 @@ def test_lines_imported_earlier_are_measured_once(client, household, sefaz):
 
         first = db.query(models.FactReceiptItem).filter_by(line_no=1).one()
         assert (first.size, first.size_unit) == (Decimal("0.750"), "L")
+
+
+def alias_keys():
+    with database.SessionLocal() as db:
+        return {(a.chain_cnpj, a.code, a.raw_description) for a in db.query(models.MapProductAlias)}
+
+
+def line_keys():
+    """(chain, code, description) of every saved line: what each alias should be."""
+    with database.SessionLocal() as db:
+        rows = (db.query(models.DimStore.cnpj, models.FactReceiptItem.code,
+                         models.FactReceiptItem.raw_description)
+                .select_from(models.FactReceiptItem)
+                .join(models.FactReceipt,
+                      models.FactReceipt.receipt_id == models.FactReceiptItem.receipt_id)
+                .join(models.DimStore, models.DimStore.store_id == models.FactReceipt.store_id))
+        return {(cnpj[:8], code, description) for cnpj, code, description in rows}
+
+
+def test_an_import_adds_an_alias_for_each_new_product(client, household, sefaz):
+    import_receipt(client, household)
+    assert alias_keys() == line_keys()
+
+    import_receipt(client, household, chave=OTHER_CHAVE)  # same chain
+    assert alias_keys() == line_keys()
+    with database.SessionLocal() as db:
+        assert all(alias.product_id is None for alias in db.query(models.MapProductAlias))
+
+
+def test_an_alias_is_added_once_and_keeps_its_product(client, household):
+    from receipts.importer import ensure_alias
+
+    with database.SessionLocal() as db:
+        assert ensure_alias(db, "93015006", "1", "PAO CACETINHO") is True
+        assert ensure_alias(db, "93015006", "1", "PAO CACETINHO") is False  # same receipt, twice
+        product = models.DimProduct(name="Pao frances")
+        db.add(product)
+        db.flush()
+        alias = db.get(models.MapProductAlias, ("93015006", "1", "PAO CACETINHO"))
+        alias.product_id = product.product_id
+        db.commit()
+
+        assert ensure_alias(db, "93015006", "1", "PAO CACETINHO") is False
+        assert alias.product_id == product.product_id
+
+
+def test_lines_imported_earlier_get_their_alias(client, household, sefaz):
+    from receipts.backfill import add_missing_aliases
+
+    import_receipt(client, household)
+    with database.SessionLocal() as db:
+        db.query(models.MapProductAlias).delete()
+        db.commit()
+
+        assert add_missing_aliases(db) == len(line_keys())
+        db.commit()
+        assert add_missing_aliases(db) == 0
+    assert alias_keys() == line_keys()
