@@ -12,12 +12,13 @@ PACK_COUNT = re.compile(r"\bC/ ?(\d+)")
 # "L 4 P 3: take 4, pay 3. A unit may follow."
 PROMO = re.compile(rf"\bL (\d+) P \d+(?: (KG|G|ML|L|M)\b)?")
 # 1,5 L, or "12 x 20 M" with how many in front
-MEASURE = re.compile(rf"(?<![\d,])(?:(\d+) X )?({NUMBER}) (KG|G|ML|L|M|UN)\b")
+MEASURE = re.compile(rf"(?<![\d,])(?:(\d+) X )?({NUMBER}) (KG|G|ML|L|M|UN|F)\b")
 # What each printed unit is in ours, and how much of it.
 UNITS = {
     "KG": ("KG", Decimal("1")), "G": ("KG", Decimal("0.001")),
     "L": ("L", Decimal("1")), "ML": ("L", Decimal("0.001")),
     "M": ("M", Decimal("1")), "UN": ("UN", Decimal("1")),
+    "F": ("UN", Decimal("1")),
 }
 
 

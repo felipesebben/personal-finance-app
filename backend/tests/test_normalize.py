@@ -81,6 +81,8 @@ def test_every_saved_line():
     ("BALDE PLASTICO 663/7 L4P3", "4", "UN"),
     # A roll's length times the rolls the promo says you take
     ("PH FOLHA DUPLA 30M L12P11", "360", "M"),
+    # Paper towels are compared by the sheet ("F", folhas), counted as units
+    ("P TOALHA MILI 3X200F", "600", "UN"),
 ])
 def test_parse_size(printed, size, unit):
     assert parse_size(normalize_text(printed)) == (Decimal(size), unit)
@@ -91,7 +93,6 @@ def test_parse_size(printed, size, unit):
     "PAO CACETINHO",
     "AG SANITARIA QBOA",
     "MANJERICAO ECO FLORES V11",
-    "P TOALHA MILI 3X200F",  # sheets: we don't compare by sheet
     "LIMP COZ C/GAS",
 ])
 def test_parse_size_finds_nothing(printed):
