@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 import models
 from ledger import add_expenditure
-from receipts.normalize import measure_item
+from receipts.normalize import measure_item, tidy_city
 
 # Raise this when the parser changes, to know which saved pages to read again.
 PARSER_VERSION = "1"
@@ -18,7 +18,7 @@ def find_or_add_store(db: Session, nfce: dict) -> models.DimStore:
             cnpj=nfce["cnpj"],
             name=nfce["store_name"],
             address=nfce["address"],
-            city=nfce["city"],
+            city=tidy_city(nfce["city"]),
             state=nfce["state"]
         )
         db.add(store)

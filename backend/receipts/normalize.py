@@ -53,6 +53,11 @@ def parse_size(text: str) -> tuple[Decimal, str] | None:
     return None
 
 
+def tidy_city(city: str) -> str:
+    """One spelling per city: chains print it in different cases."""
+    return normalize_text(city).title()
+
+
 def measure_item(description: str, unit: str, unit_price: Decimal) -> dict:
     """The four phase 3 columns of one receipt line."""
     text = normalize_text(description)

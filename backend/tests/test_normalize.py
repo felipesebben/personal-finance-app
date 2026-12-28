@@ -118,3 +118,15 @@ def test_measure_item(printed, unit, unit_price, size, size_unit, price_per_unit
         "size_unit": size_unit,
         "price_per_unit": Decimal(price_per_unit),
     }
+
+
+@pytest.mark.parametrize("printed", ["PORTO ALEGRE", "Porto Alegre", "  porto   alegre "])
+def test_a_city_is_written_one_way(printed):
+    from receipts.normalize import tidy_city
+
+    assert tidy_city(printed) == "Porto Alegre"
+
+
+def test_a_box_is_one_item_unless_it_says_how_many():
+    assert measure_item("BARRA DE CEREAL", "CX", Decimal("39.98"))["size_unit"] == "UN"
+    assert measure_item("BARRA DE CEREAL C/12", "CX", Decimal("39.98"))["size"] == 12

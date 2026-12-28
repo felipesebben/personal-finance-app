@@ -400,3 +400,46 @@ def test_lines_imported_earlier_get_their_alias(client, household, sefaz):
         db.commit()
         assert add_missing_aliases(db) == 0
     assert alias_keys() == line_keys()
+
+
+def test_stores_get_their_city_written_one_way(client, household, sefaz):
+    from receipts.backfill import tidy_stores
+
+    import_receipt(client, household)
+    with database.SessionLocal() as db:
+        store = db.query(models.DimStore).one()
+        assert store.city == "Porto Alegre"  # the page prints it in capitals
+
+        store.city = "PORTO ALEGRE"  # as saved before this rule
+        db.commit()
+        assert tidy_stores(db) == 1
+        db.commit()
+        assert tidy_stores(db) == 0
+        assert store.city == "Porto Alegre"
+
+
+def test_the_review_list_shows_each_description_once_failures_first(client, household, sefaz):
+    from receipts.review import review_rows
+
+    import_receipt(client, household)
+    import_receipt(client, household, chave=OTHER_CHAVE)  # same branch
+    with database.SessionLocal() as db:
+        db.query(models.DimStore).one().friendly_name = "Zaffari Bom Fim"
+        db.commit()
+        rows = review_rows(db)
+
+    assert len(rows) == len(line_keys())
+    assert {row["store"] for row in rows} == {"Zaffari Bom Fim"}
+    without_size = [row["has_size"] for row in rows].count(False)
+    assert without_size > 0
+    assert not any(row["has_size"] for row in rows[:without_size])
+
+
+def test_the_review_list_prints(client, household, sefaz, capsys):
+    from receipts import review
+
+    import_receipt(client, household)
+    review.main()
+    printed = capsys.readouterr().out
+    assert "ESP GARIBALDI P.NOIR B.RSE 750ML" in printed
+    assert "without a size" in printed
