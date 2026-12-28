@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 import models
 from ledger import add_expenditure
+from receipts.normalize import measure_item
 
 # Raise this when the parser changes, to know which saved pages to read again.
 PARSER_VERSION = "1"
@@ -66,5 +67,6 @@ def save_receipt(db: Session, user_id: int, url: str, html: str, nfce: dict,
             unit=item["unit"],
             unit_price=item["unit_price"],
             line_total=item["line_total"],
+            **measure_item(item["description"], item["unit"], item["unit_price"]),
         ))
     return receipt
