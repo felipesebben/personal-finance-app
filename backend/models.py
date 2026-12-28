@@ -341,3 +341,8 @@ class FactReceiptItem(Base):
     unit = Column(String(10), nullable=False)
     unit_price = Column(Numeric(12, 4), nullable=False)
     line_total = Column(Numeric(10, 2), nullable=False)
+    # Read from the description by receipts/normalize.py; empty until measured.
+    normalized_description = Column(String(255), nullable=True)
+    size = Column(Numeric(10, 3), nullable=True)
+    size_unit = Column(String(5), nullable=True)
+    price_per_unit = Column(Numeric(12, 4), nullable=True)

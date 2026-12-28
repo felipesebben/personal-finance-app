@@ -309,3 +309,36 @@ def test_gate_every_fixture_twice_changes_nothing(client, household, sefaz):
         for receipt in receipts:
             expense = db.get(models.FactExpenditure, receipt.expenditure_id)
             assert expense.price == receipt.amount_paid
+
+
+def test_each_line_is_measured(client, household, sefaz):
+    receipt_id = import_receipt(client, household).json()["receipt_id"]
+    with database.SessionLocal() as db:
+        first = db.get(models.FactReceiptItem, (receipt_id, 1))
+        assert first.normalized_description == "ESP GARIBALDI P.NOIR B.RSE 750 ML"
+        assert (first.size, first.size_unit) == (Decimal("0.750"), "L")
+        assert first.price_per_unit == (first.unit_price / Decimal("0.750")).quantize(Decimal("0.0001"))
+
+        items = db.query(models.FactReceiptItem).all()
+        assert all(item.price_per_unit is not None for item in items)
+        weighed = [item for item in items if item.unit == "KG"]
+        assert weighed
+        for item in weighed:
+            assert (item.size, item.size_unit, item.price_per_unit) == (1, "KG", item.unit_price)
+
+
+def test_lines_imported_earlier_are_measured_once(client, household, sefaz):
+    from receipts.backfill import measure_items
+
+    import_receipt(client, household)
+    measured = ("normalized_description", "size", "size_unit", "price_per_unit")
+    with database.SessionLocal() as db:
+        db.query(models.FactReceiptItem).update({name: None for name in measured})
+        db.commit()
+
+        assert measure_items(db) == 22
+        db.commit()
+        assert measure_items(db) == 0  # nothing left to change
+
+        first = db.query(models.FactReceiptItem).filter_by(line_no=1).one()
+        assert (first.size, first.size_unit) == (Decimal("0.750"), "L")
