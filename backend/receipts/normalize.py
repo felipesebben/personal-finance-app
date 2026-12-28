@@ -1,7 +1,7 @@
 """Turns a receipt's printed description into text we can compare and parse."""
 import re
 import unicodedata
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 
 # The empty spot between a letter and a digit, as in "1L" or "X14" 
@@ -46,3 +46,18 @@ def parse_size(text: str) -> tuple[Decimal, str] | None:
     if promo:
         return to_size(promo[1], "UN")
     return None
+
+
+def measure_item(description: str, unit: str, unit_price: Decimal) -> dict:
+    """The four phase 3 columns of one receipt line."""
+    text = normalize_text(description)
+    found = (Decimal(1), "KG") if unit == "KG" else parse_size(text)
+    if found is None or found[0] == 0:
+        found = (Decimal(1), "UN")
+    size, size_unit = found
+    return {
+        "normalized_description": text,
+        "size": size,
+        "size_unit": size_unit,
+        "price_per_unit": (unit_price / size).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP),
+    }

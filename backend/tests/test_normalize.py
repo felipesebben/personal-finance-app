@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from receipts.nfce import parse_nfce
-from receipts.normalize import normalize_text, parse_size
+from receipts.normalize import measure_item, normalize_text, parse_size
 
 FIXTURES = Path(__file__).parent / "fixtures" / "nfce"
 
@@ -92,3 +92,24 @@ def test_parse_size(printed, size, unit):
 ])
 def test_parse_size_finds_nothing(printed):
     assert parse_size(normalize_text(printed)) is None
+
+
+@pytest.mark.parametrize("printed, unit, unit_price, size, size_unit, price_per_unit", [
+    # Weighed at the till: the printed price is already per kg
+    ("BANANA PRATA GRANEL", "KG", "7.99", "1", "KG", "7.99"),
+    # A pack with a size: the price of one kg, L or metre
+    ("ACTIVIA CAFE LINH/MGO&BAN 170G", "UN", "5.10", "0.170", "KG", "30"),
+    ("COCA-COLA ORIGINAL 600ML", "UN", "4.99", "0.600", "L", "8.3167"),
+    ("OVO CAIP GRANDE NUTRIOVOS C/12", "UN", "15.00", "12", "UN", "1.25"),
+    # No size printed: the price of the one you took
+    ("ALFACE ROXA HIDROPONICA", "UN", "3.49", "1", "UN", "3.49"),
+    # A size of zero would be a misprint: don't divide by it
+    ("GUARD C/0", "UN", "2.00", "1", "UN", "2.00"),
+])
+def test_measure_item(printed, unit, unit_price, size, size_unit, price_per_unit):
+    assert measure_item(printed, unit, Decimal(unit_price)) == {
+        "normalized_description": normalize_text(printed),
+        "size": Decimal(size),
+        "size_unit": size_unit,
+        "price_per_unit": Decimal(price_per_unit),
+    }
