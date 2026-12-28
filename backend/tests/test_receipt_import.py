@@ -325,3 +325,20 @@ def test_each_line_is_measured(client, household, sefaz):
         assert weighed
         for item in weighed:
             assert (item.size, item.size_unit, item.price_per_unit) == (1, "KG", item.unit_price)
+
+
+def test_lines_imported_earlier_are_measured_once(client, household, sefaz):
+    from receipts.backfill import measure_items
+
+    import_receipt(client, household)
+    measured = ("normalized_description", "size", "size_unit", "price_per_unit")
+    with database.SessionLocal() as db:
+        db.query(models.FactReceiptItem).update({name: None for name in measured})
+        db.commit()
+
+        assert measure_items(db) == 22
+        db.commit()
+        assert measure_items(db) == 0  # nothing left to change
+
+        first = db.query(models.FactReceiptItem).filter_by(line_no=1).one()
+        assert (first.size, first.size_unit) == (Decimal("0.750"), "L")
