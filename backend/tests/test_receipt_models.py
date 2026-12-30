@@ -141,3 +141,6 @@ def test_deleting_a_receipt_deletes_its_lines(parents):
         db.commit()
         assert db.get(models.FactReceiptItem, (receipt_id, 1)) is None
         
+def test_a_product_keeps_its_protein(client):
+    product = save(models.DimProduct(name="PEITO FRANGO", protein="Aves"))
+    assert product.protein == "Aves"
