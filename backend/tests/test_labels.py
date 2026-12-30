@@ -132,3 +132,54 @@ def test_a_label_whose_description_is_gone_is_kept_at_the_end():
         ("ALFACE", 0, "Hortifruti"),
         ("VINHO", 0, "Bebidas alcoólicas"),
     ]  # SAL had no label, so there is nothing to keep
+
+
+@pytest.fixture
+def path(tmp_path, monkeypatch):
+    """Where the CSV goes during a test, in a folder that doesn't exist yet."""
+    target = tmp_path / "artifacts" / "labels.csv"
+    monkeypatch.setattr(labels, "PATH", str(target))
+    return target
+
+
+def test_export_writes_a_file_to_type_into(buy, path):
+    buy("Mercado Um", ("CAFE", "30.00"), ("PAO FRANCES", "4.50"))
+
+    labels.main("export")
+
+    assert path.read_bytes().startswith(b"\xef\xbb\xbf")  # so editors show accents
+    assert path.read_text(encoding="utf-8-sig").splitlines() == [
+        "description;category;subcategory;stores;count;spend",
+        "CAFE;;;Mercado Um;1;30.00",
+        "PAO FRANCES;;;Mercado Um;1;4.50",
+    ]
+
+
+def test_exporting_again_keeps_what_was_typed(buy, path):
+    buy("Mercado Um", ("CAFE", "30.00"))
+    labels.main("export")
+    text = path.read_text(encoding="utf-8-sig")
+    path.write_text(text.replace("CAFE;;;", "CAFE;Mercearia;Café;"), encoding="utf-8")
+
+    buy("Mercado Dois", ("CAFE", "20.00"))
+    labels.main("export")
+
+    assert path.read_text(encoding="utf-8-sig").splitlines()[1] == (
+        "CAFE;Mercearia;Café;Mercado Dois, Mercado Um;2;50.00")
+
+
+def test_a_file_saved_with_commas_is_left_alone(buy, path):
+    buy("Mercado Um", ("CAFE", "30.00"))
+    path.parent.mkdir()
+    saved = "description,category,subcategory\nCAFE,Mercearia,\n"
+    path.write_text(saved, encoding="utf-8")
+
+    with pytest.raises(KeyError):
+        labels.main("export")
+
+    assert path.read_text(encoding="utf-8") == saved
+
+
+def test_an_unknown_command_says_how_to_use_it(client):
+    with pytest.raises(SystemExit, match="export"):
+        labels.main("")

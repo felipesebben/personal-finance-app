@@ -1,6 +1,17 @@
-"""The descriptions to label, most expensive first, as a CSV filled in by hand."""
+"""The descriptions to label, most expensive first, as a CSV filled in by hand.
+
+    python -m receipts.labels export    # writes artifacts/labels.csv
+"""
+import csv
+import os
+import sys
+
+import database
 import models
 from receipts.normalize import normalize_text
+
+PATH = "artifacts/labels.csv"
+COLUMNS = ["description", "category", "subcategory", "stores", "count", "spend"]
 
 
 def description_rows(db) -> list[dict]:
@@ -44,3 +55,25 @@ def keep_labels(rows: list[dict], old_rows: list[dict]) -> list[dict]:
              "category": old["category"], "subcategory": old["subcategory"]}
             for description, old in typed.items()]
     return merged + sorted(gone, key=lambda row: row["description"])
+
+
+def main(command: str) -> None:
+    if command != "export":
+        raise SystemExit("Use: python -m receipts.labels export")
+    old_rows = []
+    if os.path.exists(PATH):
+        with open(PATH, encoding="utf-8-sig", newline="") as file:
+            old_rows = list(csv.DictReader(file, delimiter=";"))
+    with database.SessionLocal() as db:
+        rows = keep_labels(description_rows(db), old_rows)
+    os.makedirs(os.path.dirname(PATH), exist_ok=True)
+    with open(PATH, "w", encoding="utf-8-sig", newline="") as file:
+        writer = csv.DictWriter(file, COLUMNS, delimiter=";")
+        writer.writeheader()
+        writer.writerows(rows)
+    labelled = sum(bool(row["category"]) for row in rows)
+    print(f"Wrote {PATH}: {len(rows)} descriptions, {labelled} labelled")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1] if len(sys.argv) > 1 else "")
