@@ -286,6 +286,7 @@ class DimProduct(Base):
     # The grocery taxonomy, separate from dim_category. Labelled in phase 4.
     category = Column(String(100), nullable=True)
     subcategory = Column(String(100), nullable=True)
+    protein = Column(String(20), nullable=True)
     size = Column(Numeric(10, 3), nullable=True)
     size_unit = Column(String(5), nullable=True)
 
