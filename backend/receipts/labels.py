@@ -90,14 +90,14 @@ def main(command: str) -> None:
     old_rows = []
     if os.path.exists(PATH):
         with open(PATH, encoding="utf-8-sig", newline="") as file:
-            old_rows = list(csv.DictReader(file, delimiter=";"))
+            old_rows = list(csv.DictReader(file, delimiter=","))
     with database.SessionLocal() as db:
         ours = [{**row, "source": "ours"} for row in description_rows(db)]
     samples = sample_rows(SAMPLES, {row["description"] for row in ours})
     rows = keep_labels(ours + samples, old_rows)
     os.makedirs(os.path.dirname(PATH), exist_ok=True)
     with open(PATH, "w", encoding="utf-8-sig", newline="") as file:
-        writer = csv.DictWriter(file, COLUMNS, delimiter=";")
+        writer = csv.DictWriter(file, COLUMNS, delimiter=",")
         writer.writeheader()
         writer.writerows(rows)
     labelled = sum(bool(row["category"]) for row in rows)
