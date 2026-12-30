@@ -116,7 +116,7 @@ def typed(description, category="", subcategory=""):
 
 def test_a_new_description_has_blank_labels():
     assert labels.keep_labels([described("CAFE")], []) == [
-        {**described("CAFE"), "category": "", "subcategory": ""}]
+        {**described("CAFE"), "category": "", "subcategory": "", "protein": ""}]
 
 
 def test_typed_labels_stay_with_their_description():
@@ -158,9 +158,9 @@ def test_export_writes_a_file_to_type_into(buy, path):
 
     assert path.read_bytes().startswith(b"\xef\xbb\xbf")  # so editors show accents
     assert path.read_text(encoding="utf-8-sig").splitlines() == [
-        "description,category,subcategory,source,stores,count,spend",
-        "CAFE,,,ours,Mercado Um,1,30.00",
-        "PAO FRANCES,,,ours,Mercado Um,1,4.50",
+        "description,category,subcategory,protein,source,stores,count,spend",
+        "CAFE,,,,ours,Mercado Um,1,30.00",
+        "PAO FRANCES,,,,ours,Mercado Um,1,4.50",
     ]
 
 
@@ -168,13 +168,13 @@ def test_exporting_again_keeps_what_was_typed(buy, path):
     buy("Mercado Um", ("CAFE", "30.00"))
     labels.main("export")
     text = path.read_text(encoding="utf-8-sig")
-    path.write_text(text.replace("CAFE,,,", "CAFE,Mercearia,Café,"), encoding="utf-8")
+    path.write_text(text.replace("CAFE,,,,", "CAFE,Mercearia,Café,,"), encoding="utf-8")
 
     buy("Mercado Dois", ("CAFE", "20.00"))
     labels.main("export")
 
     assert path.read_text(encoding="utf-8-sig").splitlines()[1] == (
-        'CAFE,Mercearia,Café,ours,"Mercado Dois, Mercado Um",2,50.00')
+        'CAFE,Mercearia,Café,,ours,"Mercado Dois, Mercado Um",2,50.00')
 
 
 def test_a_file_saved_with_semicolons_is_left_alone(buy, path):
@@ -236,6 +236,16 @@ def test_our_descriptions_come_before_the_samples(buy, path, sample):
     labels.main("export")
 
     lines = path.read_text(encoding="utf-8-sig").splitlines()[1:]
-    assert lines[0].startswith("CAFE TEST,,,ours,")
+    assert lines[0].startswith("CAFE TEST,,,,ours,")
     assert len(lines) > 1
-    assert all(",,,sample," in line for line in lines[1:])
+    assert all(",,,,sample," in line for line in lines[1:])
+
+
+def test_a_typed_protein_is_kept_even_when_its_description_is_gone():
+    beef = {**typed("CARNE MOIDA", "Carnes & peixes", "Frescos"), "protein": "Bovina"}
+    pork = {**typed("LOMBO"), "protein": "Suína"}  # protein typed first
+
+    rows = labels.keep_labels([described("CARNE MOIDA")], [beef, pork])
+
+    assert [(row["description"], row["protein"]) for row in rows] == [
+        ("CARNE MOIDA", "Bovina"), ("LOMBO", "Suína")]

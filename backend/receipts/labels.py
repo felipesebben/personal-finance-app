@@ -13,9 +13,11 @@ from receipts.nfce import parse_nfce
 from receipts.normalize import normalize_text
 
 PATH = "artifacts/labels.csv"
+# Typed by hand, so an export must carry them over.
+TYPED = ["category", "subcategory", "protein"]
 # Saved pages of other people's receipts: more to learn from, never expenses.
 SAMPLES = "artifacts/samples"
-COLUMNS = ["description", "category", "subcategory", "source", "stores", "count", "spend"]
+COLUMNS = ["description", *TYPED, "source", "stores", "count", "spend"]
 
 
 def description_rows(db) -> list[dict]:
@@ -71,15 +73,13 @@ def sample_rows(folder: str, ours: set) -> list[dict]:
 def keep_labels(rows: list[dict], old_rows: list[dict]) -> list[dict]:
     """Today's rows, with the labels already typed in the last export."""
     typed = {old["description"]: old for old in old_rows
-             if old["category"] or old["subcategory"]}
+             if old["category"] or old["subcategory"] or old.get("protein")}
     merged = []
     for row in rows:
         old = typed.pop(row["description"], {})
-        merged.append({**row,
-                       "category": old.get("category", ""),
-                       "subcategory": old.get("subcategory", "")})
+        merged.append({**row, **{column: old.get(column, "") for column in TYPED}})
     gone = [{"description": description, "stores": "", "count": 0, "spend": 0,
-             "category": old["category"], "subcategory": old["subcategory"]}
+             **{column: old.get(column, "") for column in TYPED}}
             for description, old in typed.items()]
     return merged + sorted(gone, key=lambda row: row["description"])
 
