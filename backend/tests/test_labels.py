@@ -94,3 +94,41 @@ def test_a_removed_expense_is_left_out(client, household, db, buy):
 
     rows = labels.description_rows(db)
     assert [(row["description"], row["count"]) for row in rows] == [("CAFE", 1)]
+
+
+def described(description, spend="10.00"):
+    return {"description": description, "stores": "Mercado Um", "count": 1,
+            "spend": Decimal(spend)}
+
+
+def typed(description, category="", subcategory=""):
+    """A row as read back from the CSV: every value is text."""
+    return {"description": description, "stores": "Mercado Um", "count": "1",
+            "spend": "10.00", "category": category, "subcategory": subcategory}
+
+
+def test_a_new_description_has_blank_labels():
+    assert labels.keep_labels([described("CAFE")], []) == [
+        {**described("CAFE"), "category": "", "subcategory": ""}]
+
+
+def test_typed_labels_stay_with_their_description():
+    rows = labels.keep_labels(
+        [described("VINHO", "50.00"), described("CAFE", "30.00")],
+        [typed("CAFE", "Mercearia", "Café")])
+
+    assert [(row["description"], row["category"], row["subcategory"]) for row in rows] == [
+        ("VINHO", "", ""), ("CAFE", "Mercearia", "Café")]
+    assert rows[1]["spend"] == Decimal("30.00")  # the numbers are today's, not the file's
+
+
+def test_a_label_whose_description_is_gone_is_kept_at_the_end():
+    rows = labels.keep_labels(
+        [described("CAFE")],
+        [typed("VINHO", "Bebidas alcoólicas"), typed("ALFACE", "Hortifruti"), typed("SAL")])
+
+    assert [(row["description"], row["count"], row["category"]) for row in rows] == [
+        ("CAFE", 1, ""),
+        ("ALFACE", 0, "Hortifruti"),
+        ("VINHO", 0, "Bebidas alcoólicas"),
+    ]  # SAL had no label, so there is nothing to keep

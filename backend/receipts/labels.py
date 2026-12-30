@@ -11,7 +11,7 @@ def description_rows(db) -> list[dict]:
                    models.FactReceipt.receipt_id == models.FactReceiptItem.receipt_id)
              .join(models.DimStore, models.DimStore.store_id == models.FactReceipt.store_id)
              .join(models.FactExpenditure,
-                  models.FactExpenditure.expenditure_id == models.FactReceipt.expenditure_id)
+                   models.FactExpenditure.expenditure_id == models.FactReceipt.expenditure_id)
              .filter(models.FactExpenditure.deleted_at.is_(None)))
 
     found = {}
@@ -28,3 +28,19 @@ def description_rows(db) -> list[dict]:
              "spend": row["spend"]}
             for description, row in found.items()]
     return sorted(rows, key=lambda row: (-row["spend"], row["description"]))
+
+
+def keep_labels(rows: list[dict], old_rows: list[dict]) -> list[dict]:
+    """Today's rows, with the labels already typed in the last export."""
+    typed = {old["description"]: old for old in old_rows
+             if old["category"] or old["subcategory"]}
+    merged = []
+    for row in rows:
+        old = typed.pop(row["description"], {})
+        merged.append({**row,
+                       "category": old.get("category", ""),
+                       "subcategory": old.get("subcategory", "")})
+    gone = [{"description": description, "stores": "", "count": 0, "spend": 0,
+             "category": old["category"], "subcategory": old["subcategory"]}
+            for description, old in typed.items()]
+    return merged + sorted(gone, key=lambda row: row["description"])
