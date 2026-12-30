@@ -1,6 +1,7 @@
 """The descriptions to label, most expensive first, as a CSV filled in by hand.
 
     python -m receipts.labels export    # writes artifacts/labels.csv
+    python -m receipts.labels load      # copies the typed labels onto the products
 """
 import csv
 import os
@@ -18,6 +19,26 @@ TYPED = ["category", "subcategory", "protein"]
 # Saved pages of other people's receipts: more to learn from, never expenses.
 SAMPLES = "artifacts/samples"
 COLUMNS = ["description", *TYPED, "source", "stores", "count", "spend"]
+
+# The classes in notes/07-labeling-guide.md: a category and its subcategories.
+TAXONOMY = {
+    "Hortifruti": [""],
+    "Carnes & peixes": ["Frescos", "Frios & embutidos"],
+    "Laticínios & ovos": [""],
+    "Padaria": [""],
+    "Mercearia": ["Café", "Geral"],
+    "Bebidas": [""],
+    "Bebidas alcoólicas": [""],
+    "Castanhas & oleaginosas": [""],
+    "Doces & snacks": [""],
+    "Prontos & congelados": [""],
+    "Limpeza": [""],
+    "Higiene pessoal": [""],
+    "Utilidades domésticas": [""],
+    "Pet": [""],
+    "Outros": [""],
+}
+PROTEINS = ["", "Bovina", "Suína", "Aves", "Peixes"]
 
 
 def description_rows(db) -> list[dict]:
@@ -84,9 +105,56 @@ def keep_labels(rows: list[dict], old_rows: list[dict]) -> list[dict]:
     return merged + sorted(gone, key=lambda row: row["description"])
 
 
+def check_label(name: str, category: str, subcategory: str, protein: str) -> None:
+    if (subcategory not in TAXONOMY.get(category, [])
+            or protein not in PROTEINS
+            or (protein and category != "Carnes & peixes")):
+        raise ValueError(f"{name}: {category!r} / {subcategory!r} / {protein!r} "
+                         "is not in the labelling guide")
+
+
+def load_rows(db, rows: list[dict]) -> int:
+    """Copies each description's labels to its product; returns how many changed."""
+    typed = {row["description"]: tuple(row[column] for column in TYPED)
+             for row in rows if row["category"]}
+
+    found = {}
+    aliases = db.query(models.MapProductAlias).filter(
+        models.MapProductAlias.product_id.isnot(None))
+    for alias in aliases:
+        label = typed.get(normalize_text(alias.raw_description))
+        if label:
+            found.setdefault(alias.product_id, set()).add(label)
+
+    checked = []
+    for product_id, labels in found.items():
+        product = db.get(models.DimProduct, product_id)
+        if len(labels) > 1:
+            raise ValueError(f"{product.name}: different labels {sorted(labels)}")
+        label = labels.pop()
+        check_label(product.name, *label)
+        checked.append((product, [value or None for value in label]))
+
+    changed = 0
+    for product, values in checked:
+        if [product.category, product.subcategory, product.protein] != values:
+            product.category, product.subcategory, product.protein = values
+            changed += 1
+    db.flush()
+    return changed
+
+
 def main(command: str) -> None:
-    if command != "export":
-        raise SystemExit("Use: python -m receipts.labels export")
+    if command not in ("export", "load"):
+        raise SystemExit("Use: python -m receipts.labels export|load")
+    if command == "load":
+        with open(PATH, encoding="utf-8-sig", newline="") as file:
+            rows = list(csv.DictReader(file))
+        with database.SessionLocal() as db:
+            changed = load_rows(db, rows)
+            db.commit()
+        print(f"Labelled {changed} products")
+        return
     old_rows = []
     if os.path.exists(PATH):
         with open(PATH, encoding="utf-8-sig", newline="") as file:
