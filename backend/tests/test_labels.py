@@ -249,3 +249,100 @@ def test_a_typed_protein_is_kept_even_when_its_description_is_gone():
 
     assert [(row["description"], row["protein"]) for row in rows] == [
         ("CARNE MOIDA", "Bovina"), ("LOMBO", "Suína")]
+
+
+def product(db, name, *descriptions):
+    """A product with one alias for each printed description."""
+    item = models.DimProduct(name=name)
+    db.add(item)
+    db.flush()
+    for number, description in enumerate(descriptions):
+        db.add(models.MapProductAlias(
+            chain_cnpj="12345678", code=f"{item.product_id}-{number}",
+            raw_description=description, product_id=item.product_id))
+    db.flush()
+    return item
+
+
+def labelled(description, category, subcategory="", protein=""):
+    return {"description": normalize_text(description), "category": category,
+            "subcategory": subcategory, "protein": protein}
+
+
+def labels_of(item):
+    return item.category, item.subcategory, item.protein
+
+
+def test_a_product_takes_the_labels_of_its_description(db):
+    chicken = product(db, "PEITO", "Peito  de frango")
+    bananas = product(db, "BANANA", "Banana")
+
+    changed = labels.load_rows(db, [
+        labelled("Peito de frango", "Carnes & peixes", "Frescos", "Aves"),
+        labelled("Banana", "Hortifruti")])
+
+    assert changed == 2
+    assert labels_of(chicken) == ("Carnes & peixes", "Frescos", "Aves")
+    assert labels_of(bananas) == ("Hortifruti", None, None)  # empty cells stay NULL
+
+
+def test_loading_again_changes_nothing(db):
+    product(db, "BANANA", "Banana")
+    rows = [labelled("Banana", "Hortifruti")]
+    labels.load_rows(db, rows)
+    assert labels.load_rows(db, rows) == 0
+
+
+def test_a_product_without_a_label_is_left_alone(db):
+    bananas = product(db, "BANANA", "Banana", "Banana prata")
+    milk = product(db, "LEITE", "Leite")
+
+    changed = labels.load_rows(db, [
+        labelled("Banana", "Hortifruti"), labelled("Banana prata", ""),
+        labelled("Something never bought", "Bebidas")])
+
+    assert changed == 1
+    assert bananas.category == "Hortifruti"
+    assert milk.category is None
+
+
+def test_a_product_with_two_different_labels_stops_the_load(db):
+    bananas = product(db, "BANANA", "Banana", "Banana prata")
+
+    with pytest.raises(ValueError, match="BANANA"):
+        labels.load_rows(db, [labelled("Banana", "Hortifruti"),
+                              labelled("Banana prata", "Doces & snacks")])
+
+    assert bananas.category is None
+
+
+@pytest.mark.parametrize("category, subcategory, protein", [
+    ("Hortifrutti", "", ""),                  # misspelt category
+    ("Carnes & peixes", "", ""),              # a subcategory is missing
+    ("Hortifruti", "Frescos", ""),            # this category has none
+    ("Carnes & peixes", "Frescos", "Frango"), # not one of the four proteins
+    ("Hortifruti", "", "Aves"),               # protein outside meat and fish
+])
+def test_a_label_outside_the_taxonomy_stops_the_load(db, category, subcategory, protein):
+    bananas = product(db, "BANANA", "Banana")
+    good = product(db, "LEITE", "Leite")
+
+    with pytest.raises(ValueError, match="BANANA"):
+        labels.load_rows(db, [labelled("Leite", "Laticínios & ovos"),
+                              labelled("Banana", category, subcategory, protein)])
+
+    assert good.category is None and bananas.category is None  # nothing is half loaded
+
+
+def test_the_load_command_reads_the_file_and_saves(db, tmp_path, monkeypatch):
+    product(db, "BANANA", "Banana")
+    db.commit()
+    path = tmp_path / "labels.csv"
+    path.write_text("description,category,subcategory,protein\nBANANA,Hortifruti,,\n",
+                    encoding="utf-8-sig")
+    monkeypatch.setattr(labels, "PATH", str(path))
+
+    labels.main("load")
+
+    with database.SessionLocal() as other:
+        assert other.query(models.DimProduct).one().category == "Hortifruti"
