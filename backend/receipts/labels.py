@@ -5,13 +5,17 @@
 import csv
 import os
 import sys
+from pathlib import Path
 
 import database
 import models
+from receipts.nfce import parse_nfce
 from receipts.normalize import normalize_text
 
 PATH = "artifacts/labels.csv"
-COLUMNS = ["description", "category", "subcategory", "stores", "count", "spend"]
+# Saved pages of other people's receipts: more to learn from, never expenses.
+SAMPLES = "artifacts/samples"
+COLUMNS = ["description", "category", "subcategory", "source", "stores", "count", "spend"]
 
 
 def description_rows(db) -> list[dict]:
@@ -34,6 +38,29 @@ def description_rows(db) -> list[dict]:
         row["spend"] += item.line_total
 
     rows = [{"description": description,
+             "stores": ", ".join(sorted(row["stores"])),
+             "count": row["count"],
+             "spend": row["spend"]}
+            for description, row in found.items()]
+    return sorted(rows, key=lambda row: (-row["spend"], row["description"]))
+
+
+def sample_rows(folder: str, ours: set) -> list[dict]:
+    """The descriptions on the sample pages that we haven't bought ourselves."""
+    found = {}
+    for page in sorted(Path(folder).glob("*.html")):
+        receipt = parse_nfce(page.read_text(encoding="utf-8"))
+        for item in receipt["items"]:
+            description = normalize_text(item["description"])
+            if description in ours:
+                continue
+            row = found.setdefault(description, {"stores": set(), "count": 0, "spend": 0})
+            row["stores"].add(receipt["store_name"])
+            row["count"] += 1
+            row["spend"] += item["line_total"]
+
+    rows = [{"description": description,
+             "source": "sample",
              "stores": ", ".join(sorted(row["stores"])),
              "count": row["count"],
              "spend": row["spend"]}
@@ -65,7 +92,9 @@ def main(command: str) -> None:
         with open(PATH, encoding="utf-8-sig", newline="") as file:
             old_rows = list(csv.DictReader(file, delimiter=";"))
     with database.SessionLocal() as db:
-        rows = keep_labels(description_rows(db), old_rows)
+        ours = [{**row, "source": "ours"} for row in description_rows(db)]
+    samples = sample_rows(SAMPLES, {row["description"] for row in ours})
+    rows = keep_labels(ours + samples, old_rows)
     os.makedirs(os.path.dirname(PATH), exist_ok=True)
     with open(PATH, "w", encoding="utf-8-sig", newline="") as file:
         writer = csv.DictWriter(file, COLUMNS, delimiter=";")

@@ -1,6 +1,8 @@
 """receipts/labels.py: the descriptions to label, exported to a CSV."""
+import shutil
 from datetime import datetime, timezone
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
@@ -8,6 +10,11 @@ import database
 import models
 from conftest import expenditure_payload
 from receipts import labels
+from receipts.nfce import parse_nfce
+from receipts.normalize import normalize_text
+
+# A committed page (no personal data), standing in for someone else's receipt.
+SAMPLE = sorted((Path(__file__).parent / "fixtures" / "nfce").glob("*.html"))[0]
 
 
 @pytest.fixture
@@ -139,6 +146,8 @@ def path(tmp_path, monkeypatch):
     """Where the CSV goes during a test, in a folder that doesn't exist yet."""
     target = tmp_path / "artifacts" / "labels.csv"
     monkeypatch.setattr(labels, "PATH", str(target))
+    # never the real sample pages in artifacts/
+    monkeypatch.setattr(labels, "SAMPLES", str(tmp_path / "samples"))
     return target
 
 
@@ -149,9 +158,9 @@ def test_export_writes_a_file_to_type_into(buy, path):
 
     assert path.read_bytes().startswith(b"\xef\xbb\xbf")  # so editors show accents
     assert path.read_text(encoding="utf-8-sig").splitlines() == [
-        "description;category;subcategory;stores;count;spend",
-        "CAFE;;;Mercado Um;1;30.00",
-        "PAO FRANCES;;;Mercado Um;1;4.50",
+        "description;category;subcategory;source;stores;count;spend",
+        "CAFE;;;ours;Mercado Um;1;30.00",
+        "PAO FRANCES;;;ours;Mercado Um;1;4.50",
     ]
 
 
@@ -165,7 +174,7 @@ def test_exporting_again_keeps_what_was_typed(buy, path):
     labels.main("export")
 
     assert path.read_text(encoding="utf-8-sig").splitlines()[1] == (
-        "CAFE;Mercearia;Café;Mercado Dois, Mercado Um;2;50.00")
+        "CAFE;Mercearia;Café;ours;Mercado Dois, Mercado Um;2;50.00")
 
 
 def test_a_file_saved_with_commas_is_left_alone(buy, path):
@@ -183,3 +192,50 @@ def test_a_file_saved_with_commas_is_left_alone(buy, path):
 def test_an_unknown_command_says_how_to_use_it(client):
     with pytest.raises(SystemExit, match="export"):
         labels.main("")
+
+
+@pytest.fixture
+def sample(tmp_path):
+    """A folder holding one sample page, and what that page lists."""
+    folder = tmp_path / "samples"
+    folder.mkdir()
+    shutil.copy(SAMPLE, folder)
+    return folder, parse_nfce(SAMPLE.read_text(encoding="utf-8"))
+
+
+def test_a_sample_page_adds_its_descriptions(sample):
+    folder, page = sample
+    wanted = {normalize_text(item["description"]) for item in page["items"]}
+
+    rows = labels.sample_rows(str(folder), set())
+
+    assert {row["description"] for row in rows} == wanted
+    assert {row["source"] for row in rows} == {"sample"}
+    assert {row["stores"] for row in rows} == {page["store_name"]}
+    assert sum(row["count"] for row in rows) == len(page["items"])
+    assert sum(row["spend"] for row in rows) == page["gross_total"]
+    assert [row["spend"] for row in rows] == sorted((row["spend"] for row in rows), reverse=True)
+
+
+def test_what_we_already_buy_is_not_listed_as_a_sample(sample):
+    folder, page = sample
+    ours = normalize_text(page["items"][0]["description"])
+
+    rows = labels.sample_rows(str(folder), {ours})
+
+    assert ours not in [row["description"] for row in rows]
+
+
+def test_no_samples_folder_means_no_samples(tmp_path):
+    assert labels.sample_rows(str(tmp_path / "nothing"), set()) == []
+
+
+def test_our_descriptions_come_before_the_samples(buy, path, sample):
+    buy("Mercado Um", ("CAFE TEST", "0.01"))  # cheaper than anything on the page
+
+    labels.main("export")
+
+    lines = path.read_text(encoding="utf-8-sig").splitlines()[1:]
+    assert lines[0].startswith("CAFE TEST;;;ours;")
+    assert len(lines) > 1
+    assert all(";;;sample;" in line for line in lines[1:])
